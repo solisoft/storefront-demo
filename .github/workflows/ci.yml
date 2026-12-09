@@ -9,6 +9,8 @@
 #                      folder and no other;
 #                   b. soli-proxy deploy: start the idle slot, wait for /up,
 #                      switch traffic, stop the old one; then checks.
+#                 No migrations: the app keeps nothing in SoliDB (catalog and
+#                 carts live in Shopify, sessions and cache in SoliKV).
 #
 # The site folder must already exist on the server with its app.infos and its
 # .env: this workflow creates neither. Until the DEPLOY_HOST secret exists the
@@ -255,12 +257,6 @@ jobs:
             --exclude='sites/' \
             --exclude='stubs/shopify/tmp/' \
             ./ "$USER@$HOST:$SITES_DIR/$SITE_DIR/"
-
-      # The app keeps nothing of its own in SoliDB (catalog and carts live in
-      # Shopify, sessions in SoliKV); migrations run anyway, in case one lands.
-      - name: Migrations
-        if: steps.cfg.outputs.configured == 'true'
-        run: ssh "$USER@$HOST" "set -e; cd '$SITES_DIR/$SITE_DIR' && soli db:migrate up"
 
       - name: Switch traffic (blue-green)
         if: steps.cfg.outputs.configured == 'true'
