@@ -44,6 +44,9 @@ env:
   SOLI_SHA256: "5589058e71b34ee1b5c8aee191c2cd0ff3d3cbbc2f9a293a277b2c59f86109a5" # soli-linux-amd64.tar.gz
   SOLIDB_VERSION: "2.15.0"
   SOLIDB_SHA256: "64ce9223e84ad581992a7b3ef9842accf01331799da6e5757a9dd8d07034e98b" # solidb-linux-amd64.tar.gz
+  # Cache (live stock levels) and sessions live in SoliKV, as on s1
+  SOLIKV_VERSION: "0.4.2"
+  SOLIKV_SHA256: "b89cdbdaee39fa74dc254e8e92899abec9d9432e05a76201ca64cb61931c87e2" # solikv-linux-amd64.tar.gz
 
 jobs:
   check:
@@ -51,7 +54,7 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
-      - name: Install soli and solidb (pinned)
+      - name: Install soli, solidb and solikv (pinned)
         run: |
           set -euo pipefail
           fetch() {
@@ -73,13 +76,17 @@ jobs:
           }
           fetch soli   solisoft/soli_lang "$SOLI_VERSION"   "$SOLI_SHA256"
           fetch solidb solisoft/solidb    "$SOLIDB_VERSION" "$SOLIDB_SHA256"
+          fetch solikv solisoft/kv        "$SOLIKV_VERSION" "$SOLIKV_SHA256"
 
       # SoliDB creates its admin account on first start from
       # SOLIDB_ADMIN_PASSWORD: the account .env.test names, or every spec
       # fails with a 401.
-      - name: Start SoliDB
+      - name: Start SoliDB and SoliKV
         run: |
           set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/solikv-data"
+          solikv --port 6380 --bind 127.0.0.1 --dir "$RUNNER_TEMP/solikv-data" \
+            > "$RUNNER_TEMP/solikv.log" 2>&1 &
           mkdir -p "$RUNNER_TEMP/solidb-data"
           SOLIDB_ADMIN_PASSWORD="$(grep -E '^SOLIDB_PASSWORD=' .env.test | cut -d= -f2- | tr -d '"')"
           export SOLIDB_ADMIN_PASSWORD
@@ -104,6 +111,10 @@ jobs:
       # SHOPIFY_API_URL points, then runs the specs: no spec reaches Shopify.
       - name: Specs (coverage >= 90 %)
         run: bin/test --coverage=xml --coverage-min 90.0
+
+      - name: Server logs
+        if: failure()
+        run: tail -n 100 "$RUNNER_TEMP/solidb.log" "$RUNNER_TEMP/solikv.log" || true
 
       - name: Coverage report
         if: always()
