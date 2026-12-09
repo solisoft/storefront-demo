@@ -13,6 +13,9 @@
 # currency. Identify (cartBuyerIdentityUpdate with a customerAccessToken)
 # answers the Cart fixture for a token the stub's Customer Account API issued
 # (app/controllers/account_controller.sl), a userError for any other.
+#
+# Colourways: the Home fixture sells the Stub Cotton Hoodie in three colours;
+# the US market sells it in Jam only, so its home page has no colour family.
 
 class GraphqlController < Controller
   # POST /graphql
@@ -36,6 +39,7 @@ class GraphqlController < Controller
     return render_json(json_parse(@_priced(json_stringify(@_found(asked)), currency))) if name == "Search"
 
     text = name == "Relocate" ? @_relocated : slurp("fixtures/#{name}.json")
+    text = @_jam_only(text) if name == "Home" && currency == "USD"
     text = @_priced(text, currency)
     # Variant ids of their own for any product but stub-slides: stock a spec
     # records for one product never reaches another's page
@@ -88,6 +92,16 @@ class GraphqlController < Controller
       "cart": cart,
       "userErrors": []
     }}}
+  end
+
+  # The Home fixture without the hoodie's colours other than Jam
+  def _jam_only(text)
+    answer = json_parse(text)
+    products = answer["data"]["products"]
+    products["nodes"] = products["nodes"].filter do |node|
+      !node["handle"].starts_with?("stub-cotton-hoodie-in-") || node["handle"].ends_with?("-jam")
+    end
+    json_stringify(answer)
   end
 
   def _many_products

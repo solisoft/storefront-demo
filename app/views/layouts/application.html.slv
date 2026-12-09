@@ -27,6 +27,9 @@
     <meta name="twitter:title" content="<%= title %> · <%= site_name %>">
     <meta name="twitter:description" content="<%= share_description %>">
     <meta name="twitter:image" content="<%= share_image %>">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&display=swap">
     <link rel="stylesheet" href="<%= public_path("css/store.css") %>">
 </head>
 <body>

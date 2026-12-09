@@ -59,6 +59,69 @@
        "currencyCode": "CAD"
       }
      }
+    },
+    {
+     "id": "gid://shopify/Product/stub-cotton-hoodie-in-jam",
+     "handle": "stub-cotton-hoodie-in-jam",
+     "title": "Stub Cotton Hoodie in Jam",
+     "featuredImage": {
+      "url": "https://cdn.shopify.com/stub/stub-cotton-hoodie-in-jam.jpg",
+      "altText": null
+     },
+     "priceRange": {
+      "minVariantPrice": {
+       "amount": "70.0",
+       "currencyCode": "CAD"
+      }
+     },
+     "compareAtPriceRange": {
+      "minVariantPrice": {
+       "amount": "0.0",
+       "currencyCode": "CAD"
+      }
+     }
+    },
+    {
+     "id": "gid://shopify/Product/stub-cotton-hoodie-in-ocean",
+     "handle": "stub-cotton-hoodie-in-ocean",
+     "title": "Stub Cotton Hoodie in Ocean",
+     "featuredImage": {
+      "url": "https://cdn.shopify.com/stub/stub-cotton-hoodie-in-ocean.jpg",
+      "altText": null
+     },
+     "priceRange": {
+      "minVariantPrice": {
+       "amount": "70.0",
+       "currencyCode": "CAD"
+      }
+     },
+     "compareAtPriceRange": {
+      "minVariantPrice": {
+       "amount": "0.0",
+       "currencyCode": "CAD"
+      }
+     }
+    },
+    {
+     "id": "gid://shopify/Product/stub-cotton-hoodie-in-moss",
+     "handle": "stub-cotton-hoodie-in-moss",
+     "title": "Stub Cotton Hoodie in Moss",
+     "featuredImage": {
+      "url": "https://cdn.shopify.com/stub/stub-cotton-hoodie-in-moss.jpg",
+      "altText": null
+     },
+     "priceRange": {
+      "minVariantPrice": {
+       "amount": "70.0",
+       "currencyCode": "CAD"
+      }
+     },
+     "compareAtPriceRange": {
+      "minVariantPrice": {
+       "amount": "0.0",
+       "currencyCode": "CAD"
+      }
+     }
     }
    ]
   }

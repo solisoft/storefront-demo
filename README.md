@@ -5,6 +5,17 @@ A headless Shopify storefront in Soli, on the Storefront API (mock.shop unless
 
 ## What it shows
 
+- **A colourway hero.** When the shop sells one product in several colours
+  ("Soft Cotton Hoodie in Jam", "… in Ocean"), the home page opens on it: each
+  swatch floods its colour over the page from where it was clicked. Radios and
+  CSS only (`:has()`, `clip-path`): arrows and clicks need no JavaScript, and
+  reduced motion turns the flood off. `Colourways.family` finds the family in
+  the best sellers' titles.
+- **View components** in `app/views/components/`: `product_card`,
+  `product_grid`, `price`, `collection_tile`, `shelf` (a titled section with a
+  block), `swatch` and `colourway_hero` (its logic in
+  `app/components/colourway_hero_component.sl`). The LiveView filters render
+  the same `product_grid` as the server pages.
 - **Catalog pages** rendered on the server, Storefront API answers cached in
   SoliKV (`SHOPIFY_CACHE_TTL`, 300 s), the cart never.
 - **Live stock.** A product page is one shared LiveView per product (a room,

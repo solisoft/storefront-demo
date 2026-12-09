@@ -1,0 +1,4 @@
+<%# props: products — the cards of a page, in a responsive grid %>
+<div class="grid">
+    <%- component("product_card", {"collection": products, "as": "product"}) %>
+</div>

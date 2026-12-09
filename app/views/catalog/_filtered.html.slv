@@ -20,11 +20,7 @@
             </label>
         </div>
         <% if error %><p class="empty" role="alert"><%= error %></p><% end %>
-        <div class="grid">
-            <% for product in products %>
-                <%- partial("catalog/card", {"product": product}) %>
-            <% end %>
-        </div>
+        <%- component("product_grid", {"products": products}) %>
         <% if products.empty? %><p class="empty"><%= translated("filters.none") %></p><% end %>
     </div>
 </div>

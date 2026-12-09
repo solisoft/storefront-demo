@@ -1,0 +1,6 @@
+<%# props: price, compare_at (optional) — a Shopify MoneyV2 each; the
+    compare-at price shows struck through when it is the higher one %>
+<span class="price-tag">
+    <% if on_sale?(price, locals["compare_at"]) %><s><%= money(locals["compare_at"]) %></s><% end %>
+    <%= money(price) %>
+</span>

@@ -1,5 +1,4 @@
-<% price = product["priceRange"]["minVariantPrice"] %>
-<% compare_at = product.dig("compareAtPriceRange", "minVariantPrice") %>
+<%# props: product — a Storefront API product with the Card fragment %>
 <a class="card" href="/products/<%= product["handle"] %>">
     <div class="card-image">
         <% if product["featuredImage"] %>
@@ -8,9 +7,9 @@
     </div>
     <div class="card-body">
         <span class="card-title"><%= product["title"] %></span>
-        <span class="card-price">
-            <% if on_sale?(price, compare_at) %><s><%= money(compare_at) %></s><% end %>
-            <%= money(price) %>
-        </span>
+        <span class="card-price"><%- component("price", {
+            "price": product["priceRange"]["minVariantPrice"],
+            "compare_at": product.dig("compareAtPriceRange", "minVariantPrice")
+        }) %></span>
     </div>
 </a>

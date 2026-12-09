@@ -1,0 +1,7 @@
+<%# props: collection — a Storefront API collection (handle, title, image) %>
+<a class="collection" href="/collections/<%= collection["handle"] %>">
+    <% if collection["image"] %>
+        <img src="<%= sized_image(collection["image"]["url"], 800) %>" alt="<%= collection["image"]["altText"] ?? collection["title"] %>" loading="lazy">
+    <% end %>
+    <span><%= collection["title"] %></span>
+</a>

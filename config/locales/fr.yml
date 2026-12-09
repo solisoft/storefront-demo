@@ -18,6 +18,8 @@ fr:
     eyebrow: "Shopify headless, rendu par Soli"
     collections: "Nos collections"
     best_sellers: "Meilleures ventes"
+    shop_colour: "Le voir en {colour}"
+    colours: "Coloris"
   product:
     option: "Option"
     quantity: "Quantité"

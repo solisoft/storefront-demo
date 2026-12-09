@@ -18,6 +18,8 @@ en:
     eyebrow: "Headless Shopify, rendered by Soli"
     collections: "Shop by collection"
     best_sellers: "Best sellers"
+    shop_colour: "Shop it in {colour}"
+    colours: "Colours"
   product:
     option: "Option"
     quantity: "Quantity"

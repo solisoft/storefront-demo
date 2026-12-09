@@ -5,8 +5,4 @@
 <% if @term.present? && @products.empty? %>
     <p class="empty"><%= t("search.no_match", {"term": @term}) %></p>
 <% end %>
-<div class="grid">
-    <% for product in @products %>
-        <%- partial("catalog/card", {"product": product}) %>
-    <% end %>
-</div>
+<%- component("product_grid", {"products": @products}) %>

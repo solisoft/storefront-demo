@@ -1,0 +1,45 @@
+<%# props: family — Colourways.family: one product in its colours.
+    Each swatch is a radio; the panel of the checked one floods over the
+    others from that swatch (CSS only: clicks and arrows need no JavaScript).
+    The rule below pairs each swatch with its panel. %>
+<style>
+    <%= this.selectors %> {
+        clip-path: circle(150% at var(--ox) var(--oy));
+        visibility: visible;
+        transition-delay: 0s;
+        z-index: 1;
+    }
+</style>
+<section class="cw" aria-label="<%= family["name"] %>">
+    <div class="cw-panels">
+        <% for way, i in family["ways"] %>
+            <div class="cw-panel" style="--tone: <%= way["tone"] %>; --ink: <%= way["ink"] %>; --i: <%= i %>; --letters: <%= way["colour"].length %>">
+                <div class="cw-copy">
+                    <p class="cw-name"><%= family["name"] %></p>
+                    <p class="cw-colour"><%= way["colour"] %></p>
+                    <p class="cw-buy">
+                        <span class="cw-price"><%= money(way["price"]) %></span>
+                        <a class="cw-cta" href="/products/<%= way["handle"] %>"><%= t("home.shop_colour", {"colour": way["colour"]}) %></a>
+                    </p>
+                </div>
+                <% if way["image"] %>
+                    <div class="cw-figure">
+                        <img src="<%= sized_image(way["image"], 1000) %>" alt="<%= way["alt"] %>"<%= i == 0 ? "" : " loading=\"lazy\"" %>>
+                    </div>
+                <% end %>
+            </div>
+        <% end %>
+    </div>
+    <fieldset class="cw-swatches">
+        <legend class="visually-hidden"><%= t("home.colours") %></legend>
+        <% for way, i in family["ways"] %>
+            <%- component("swatch", {
+                "name": "colourway",
+                "value": way["handle"],
+                "label": way["colour"],
+                "tone": way["tone"],
+                "checked": i == 0
+            }) %>
+        <% end %>
+    </fieldset>
+</section>

@@ -1,29 +1,20 @@
-<section class="hero">
-    <%- json_ld(home_ld(@shop)) %>
-    <p class="eyebrow"><%= t("home.eyebrow") %></p>
-    <h1><%= @shop["name"] %></h1>
-    <% if @shop["description"].present? %><p class="lede"><%= @shop["description"] %></p><% end %>
-</section>
+<%- json_ld(home_ld(@shop)) %>
+<% if @colourways %>
+    <%- component("colourway_hero", {"family": @colourways}) %>
+<% else %>
+    <section class="hero">
+        <p class="eyebrow"><%= t("home.eyebrow") %></p>
+        <h1><%= @shop["name"] %></h1>
+        <% if @shop["description"].present? %><p class="lede"><%= @shop["description"] %></p><% end %>
+    </section>
+<% end %>
 
-<section>
-    <h2 class="section-title"><%= t("home.collections") %></h2>
+<%- component "shelf", title: t("home.collections") do %>
     <div class="collections">
-        <% for collection in @collections %>
-            <a class="collection" href="/collections/<%= collection["handle"] %>">
-                <% if collection["image"] %>
-                    <img src="<%= sized_image(collection["image"]["url"], 800) %>" alt="<%= collection["image"]["altText"] ?? collection["title"] %>" loading="lazy">
-                <% end %>
-                <span><%= collection["title"] %></span>
-            </a>
-        <% end %>
+        <%- component("collection_tile", {"collection": @collections, "as": "collection"}) %>
     </div>
-</section>
+<%- end %>
 
-<section>
-    <h2 class="section-title"><%= t("home.best_sellers") %></h2>
-    <div class="grid">
-        <% for product in @products %>
-            <%- partial("catalog/card", {"product": product}) %>
-        <% end %>
-    </div>
-</section>
+<%- component "shelf", title: t("home.best_sellers") do %>
+    <%- component("product_grid", {"products": @products}) %>
+<%- end %>

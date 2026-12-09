@@ -1,0 +1,7 @@
+<%# props: name, value, label, tone (a CSS colour), checked.
+    A colour to pick: a radio in a round chip of that colour, its label read
+    by screen readers. Several with one name make a group the arrows walk. %>
+<label class="swatch" style="--tone: <%= tone %>" title="<%= label %>">
+    <input type="radio" name="<%= name %>" value="<%= value %>" autocomplete="off"<%= checked ? " checked" : "" %>>
+    <span class="visually-hidden"><%= label %></span>
+</label>

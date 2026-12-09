@@ -1,0 +1,6 @@
+<%# props: title, id (optional); the block is the shelf's content.
+    A titled section of a page: collections, best sellers, orders. %>
+<section class="shelf"<% if locals["id"] %> id="<%= locals["id"] %>"<% end %>>
+    <h2 class="section-title"><%= title %></h2>
+    <%= yield %>
+</section>

@@ -13,6 +13,7 @@ class HomeController < Controller
     @description = @shop["description"]
     @collections = data["collections"]["nodes"]
     @products = data["products"]["nodes"]
+    @colourways = Colourways.family(@products)
   end
 
   # GET /health
