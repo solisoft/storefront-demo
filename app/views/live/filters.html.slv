@@ -1,0 +1,20 @@
+<% speak(locale) %>
+<% if handle.nil? %>
+<%# No collection in the mount URL (a Soli without connect params, 3.3.0 and
+    older): keep the page's own markup and its Apply button. %>
+<div class="filtered" id="filtered" soli-ignore></div>
+<% else %>
+<% locals = {
+    "handle": handle,
+    "choice": choice,
+    "facets": facets,
+    "products": products,
+    "count": count,
+    "price_floor": price_floor,
+    "price_ceiling": price_ceiling,
+    "error": error,
+    "panel": panel,
+    "live": true
+} %>
+<%- partial("catalog/filtered", locals) %>
+<% end %>

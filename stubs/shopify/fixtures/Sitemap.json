@@ -1,0 +1,11 @@
+{
+  "data": {
+    "products": {"nodes": [
+      {"handle": "stub-hoodie", "updatedAt": "2026-07-21T14:01:42Z"},
+      {"handle": "stub-tee", "updatedAt": "2026-07-22T09:00:00Z"}
+    ]},
+    "collections": {"nodes": [
+      {"handle": "stub-men", "updatedAt": "2026-07-15T18:30:21Z"}
+    ]}
+  }
+}

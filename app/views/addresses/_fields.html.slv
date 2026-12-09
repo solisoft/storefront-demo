@@ -1,0 +1,20 @@
+<%# One address's fields (Customer Account API CustomerAddressInput) %>
+<div class="address-fields">
+    <label><%= t("addresses.first_name") %> <input type="text" name="first_name" value="<%= address["firstName"].to_s %>" autocomplete="given-name"></label>
+    <label><%= t("addresses.last_name") %> <input type="text" name="last_name" value="<%= address["lastName"].to_s %>" autocomplete="family-name"></label>
+    <label class="wide"><%= t("addresses.company") %> <input type="text" name="company" value="<%= address["company"].to_s %>" autocomplete="organization"></label>
+    <label class="wide"><%= t("addresses.address1") %> <input type="text" name="address1" value="<%= address["address1"].to_s %>" autocomplete="address-line1" required></label>
+    <label class="wide"><%= t("addresses.address2") %> <input type="text" name="address2" value="<%= address["address2"].to_s %>" autocomplete="address-line2"></label>
+    <label><%= t("addresses.city") %> <input type="text" name="city" value="<%= address["city"].to_s %>" autocomplete="address-level2" required></label>
+    <label><%= t("addresses.zone_code") %> <input type="text" name="zone_code" value="<%= address["zoneCode"].to_s %>" autocomplete="address-level1" maxlength="5"></label>
+    <label><%= t("addresses.zip") %> <input type="text" name="zip" value="<%= address["zip"].to_s %>" autocomplete="postal-code"></label>
+    <label><%= t("addresses.country") %>
+        <select name="territory_code" autocomplete="country">
+            <% for country in countries %>
+                <option value="<%= country["code"] %>"<%= country["code"] == address["territoryCode"] ? " selected" : "" %>><%= country["name"] %></option>
+            <% end %>
+        </select>
+    </label>
+    <label><%= t("addresses.phone") %> <input type="tel" name="phone" value="<%= address["phoneNumber"].to_s %>" autocomplete="tel"></label>
+    <label class="wide check"><input type="checkbox" name="default" value="1"<%= is_default ? " checked" : "" %>> <%= t("addresses.use_as_default") %></label>
+</div>

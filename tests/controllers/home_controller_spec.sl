@@ -1,11 +1,24 @@
-# HomeController E2E tests — written by `soli new`. See docs/testing-e2e.md.
+# HomeController, reading the Shopify stub (bin/test)
 
 describe("HomeController") do
-  test("GET / renders the home page") do
+  before_each() do
+    clear_cookies()
+  end
+
+  test("GET / shows the shop, its collections and best sellers") do
     response = get("/")
     assert_eq(res_status(response), 200)
     assert_eq(view_path(), "home/index.html")
-    assert_eq(assigns()["title"], "Welcome")
+    assert_eq(assigns()["title"], "Stub Shop")
+    body = res_body(response)
+    assert_contains(body, "Answers from the test stub")
+    assert_contains(body, "href=\"/collections/stub-men\"")
+    assert_contains(body, "href=\"/products/stub-hoodie\"")
+    assert_contains(body, "https://cdn.shopify.com/stub/stub-slides.jpg?width=600")
+  end
+
+  test("a product on sale shows its compare-at price struck through") do
+    assert_contains(res_body(get("/")), "<s>$45.00 CAD</s>")
   end
 
   test("GET /health answers ok") do

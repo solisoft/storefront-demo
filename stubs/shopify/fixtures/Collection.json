@@ -1,0 +1,59 @@
+{
+ "data": {
+  "collection": {
+   "handle": "stub-men",
+   "title": "Stub Men",
+   "description": "Men's things from the stub",
+   "image": {
+    "url": "https://cdn.shopify.com/stub/men.jpg",
+    "altText": null
+   },
+   "products": {
+    "nodes": [
+     {
+      "id": "gid://shopify/Product/stub-slides",
+      "handle": "stub-slides",
+      "title": "Stub Slides",
+      "featuredImage": {
+       "url": "https://cdn.shopify.com/stub/stub-slides.jpg",
+       "altText": null
+      },
+      "priceRange": {
+       "minVariantPrice": {
+        "amount": "35.0",
+        "currencyCode": "CAD"
+       }
+      },
+      "compareAtPriceRange": {
+       "minVariantPrice": {
+        "amount": "45.0",
+        "currencyCode": "CAD"
+       }
+      }
+     },
+     {
+      "id": "gid://shopify/Product/stub-hoodie",
+      "handle": "stub-hoodie",
+      "title": "Stub Hoodie",
+      "featuredImage": {
+       "url": "https://cdn.shopify.com/stub/stub-hoodie.jpg",
+       "altText": null
+      },
+      "priceRange": {
+       "minVariantPrice": {
+        "amount": "70.0",
+        "currencyCode": "CAD"
+       }
+      },
+      "compareAtPriceRange": {
+       "minVariantPrice": {
+        "amount": "0.0",
+        "currencyCode": "CAD"
+       }
+      }
+     }
+    ]
+   }
+  }
+ }
+}

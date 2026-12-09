@@ -1,0 +1,37 @@
+<% shown = with_live_levels(variants, live_levels) %>
+<% chosen = shown.find { |variant| variant["available"] } %>
+<% priced = chosen ?? shown.first %>
+<div class="buy-controls">
+    <% if stock_note && stock_note["handle"] == handle %>
+        <p class="stock-note" role="status"><%= translated("product.stock_changed", {"text": stock_note["text"]}) %></p>
+    <% end %>
+
+    <p class="price">
+        <% if on_sale?(priced["price"], priced["compareAtPrice"]) %><s><%= money(priced["compareAtPrice"]) %></s><% end %>
+        <%= money(priced["price"]) %>
+    </p>
+
+    <% if shown.length > 1 %>
+        <label for="variant"><%= translated("product.option") %></label>
+        <select id="variant" name="variant_id">
+            <% for variant in shown %>
+                <option value="<%= variant["id"] %>" <%= variant["available"] ? "" : "disabled" %> <%= chosen && variant["id"] == chosen["id"] ? "selected" : "" %>>
+                    <%= variant["title"] %> · <%= money(variant["price"]) %> · <%= stock_label(variant).downcase %>
+                </option>
+            <% end %>
+        </select>
+    <% else %>
+        <input type="hidden" name="variant_id" value="<%= shown.first["id"] %>">
+    <% end %>
+
+    <label for="quantity"><%= translated("product.quantity") %></label>
+    <input id="quantity" type="number" name="quantity" value="1" min="1" max="99">
+
+    <% if chosen %>
+        <p class="stock-line <%= stock_low?(chosen) ? "low" : "" %>"><%= stock_label(chosen) %></p>
+        <button type="submit" class="button"><%= translated("product.add") %></button>
+    <% else %>
+        <p class="stock-line out"><%= translated("product.sold_out") %></p>
+        <button type="submit" class="button" disabled><%= translated("product.sold_out") %></button>
+    <% end %>
+</div>

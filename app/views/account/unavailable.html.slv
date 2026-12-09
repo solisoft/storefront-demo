@@ -1,0 +1,5 @@
+<section class="page-head">
+    <p class="eyebrow"><%= t("account.title") %></p>
+    <h1><%= t("account.unavailable_title") %></h1>
+    <p class="lede"><%= t("account.unavailable_lede") %></p>
+</section>

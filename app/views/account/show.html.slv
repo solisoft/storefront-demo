@@ -1,0 +1,43 @@
+<section class="page-head">
+    <p class="eyebrow"><%= t("account.title") %></p>
+    <h1><%= t("account.greeting", {"name": @customer["firstName"].blank? ? @customer["displayName"] : @customer["firstName"]}) %></h1>
+    <p class="lede"><%= @customer.dig("emailAddress", "emailAddress") %></p>
+</section>
+
+<%- partial("account/nav", {"current": "account"}) %>
+
+<div class="account-grid">
+    <section>
+        <h2 class="section-title"><%= t("account.orders") %></h2>
+        <% if @orders.empty? %>
+            <p class="empty"><%= t("account.no_orders") %></p>
+        <% else %>
+            <table class="orders">
+                <thead>
+                    <tr><th><%= t("account.order") %></th><th><%= t("account.placed") %></th><th><%= t("account.fulfillment") %></th><th><%= t("account.total") %></th><th></th></tr>
+                </thead>
+                <tbody>
+                    <% for order in @orders %>
+                        <tr>
+                            <td><strong><%= order["name"] %></strong></td>
+                            <td><%= order["processedAt"].to_s.substring(0, 10) %></td>
+                            <td><%= fulfillment_status(order) %></td>
+                            <td><%= money(order["totalPrice"]) %></td>
+                            <td><a href="/account/orders/<%= order["id"].split("/").last %>"><%= t("account.view") %></a></td>
+                        </tr>
+                    <% end %>
+                </tbody>
+            </table>
+        <% end %>
+    </section>
+
+    <aside class="summary">
+        <h2 class="summary-title"><%= t("account.default_address") %></h2>
+        <% if @default_address.nil? %>
+            <p class="muted"><%= t("account.no_default") %></p>
+        <% else %>
+            <address><%- @default_address["formatted"].map { |line| h(line) }.join("<br>") %></address>
+        <% end %>
+        <a class="button" href="/account/addresses"><%= t("account.manage_addresses") %></a>
+    </aside>
+</div>

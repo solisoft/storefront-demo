@@ -1,0 +1,6 @@
+<% for entry in facet["values"] %>
+    <label class="facet-value" soli-key="<%= facet["name"] %>-<%= entry["value"] %>">
+        <input type="checkbox" name="opt[<%= facet["name"] %>][]" value="<%= entry["value"] %>"<%= entry["selected"] ? " checked" : "" %> soli-change="toggle" soli-value-option="<%= facet["name"] %>">
+        <%= entry["value"] %> <span class="facet-count"><%= entry["count"] %></span>
+    </label>
+<% end %>

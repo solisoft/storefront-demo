@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Plays Shopify: sends the app a signed products/update webhook that sets the
+# stock of one product's variants, the way a sale or a restock in the Shopify
+# admin would. Open the product page first and watch it change.
+#
+#   bin/stock sweatpants 0            every variant sold out
+#   bin/stock sweatpants 3            every variant down to 3
+#   bin/stock sweatpants 0 Small      variants whose title contains "Small"
+#   bin/stock sweatpants restock      back to 50
+#
+# APP_URL (default https://storefront.solisoft.test) is where to deliver;
+# the secret is SHOPIFY_WEBHOOK_SECRET from .env, the catalog mock.shop
+# unless SHOPIFY_API_URL / SHOPIFY_STORE_DOMAIN say otherwise.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+handle=${1:?usage: bin/stock <handle> <quantity|restock> [title filter]}
+quantity=${2:?usage: bin/stock <handle> <quantity|restock> [title filter]}
+filter=${3:-}
+[ "$quantity" = restock ] && quantity=50
+app_url=${APP_URL:-https://storefront.solisoft.test}
+
+env_value() { sed -n "s/^$1=//p" .env | tail -1; }
+secret=$(env_value SHOPIFY_WEBHOOK_SECRET)
+[ -n "$secret" ] || { echo "bin/stock: SHOPIFY_WEBHOOK_SECRET is empty in .env" >&2; exit 2; }
+
+api=$(env_value SHOPIFY_API_URL)
+domain=$(env_value SHOPIFY_STORE_DOMAIN)
+headers=(-H "Content-Type: application/json")
+if [ -z "$api" ] && [ -n "$domain" ]; then
+  api="https://$domain/api/$(env_value SHOPIFY_API_VERSION)/graphql.json"
+  headers+=(-H "X-Shopify-Storefront-Access-Token: $(env_value SHOPIFY_STOREFRONT_TOKEN)")
+fi
+api=${api:-https://mock.shop/api}
+
+query='query Variants($handle: String!) { product(handle: $handle) { id handle variants(first: 100) { nodes { id title } } } }'
+product=$(jq -n --arg q "$query" --arg h "$handle" '{query: $q, variables: {handle: $h}}' |
+  curl -fsS "${headers[@]}" -d @- "$api" | jq '.data.product')
+[ "$product" != null ] || { echo "bin/stock: no product '$handle'" >&2; exit 1; }
+
+# The products/update payload, the fields the app reads: variants with their
+# GID, title, tracked inventory and quantity.
+body=$(jq -c --arg filter "$filter" --argjson qty "$quantity" '{
+  admin_graphql_api_id: .id,
+  handle: .handle,
+  variants: [.variants.nodes[] | select($filter == "" or (.title | contains($filter))) | {
+    admin_graphql_api_id: .id,
+    title: .title,
+    inventory_management: "shopify",
+    inventory_policy: "deny",
+    inventory_quantity: $qty
+  }]
+}' <<<"$product")
+count=$(jq '.variants | length' <<<"$body")
+[ "$count" -gt 0 ] || { echo "bin/stock: no variant title contains '$filter'" >&2; exit 1; }
+
+signature=$(printf '%s' "$body" | openssl dgst -sha256 -hmac "$secret" -binary | base64)
+status=$(curl -ksS -o /dev/null -w '%{http_code}' -X POST "$app_url/webhooks/shopify" \
+  -H "Content-Type: application/json" \
+  -H "X-Shopify-Topic: products/update" \
+  -H "X-Shopify-Hmac-Sha256: $signature" \
+  --data-binary "$body")
+echo "products/update for $handle: $count variant(s) at $quantity -> HTTP $status"
+[ "$status" = 200 ]

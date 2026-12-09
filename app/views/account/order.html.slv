@@ -1,0 +1,34 @@
+<section class="page-head">
+    <p class="eyebrow"><a href="/account"><%= t("account.back") %></a></p>
+    <h1><%= t("account.order_title", {"name": @order["name"]}) %></h1>
+    <p class="lede"><%= t("account.placed") %> <%= @order["processedAt"].to_s.substring(0, 10) %> · <%= t("account.payment") %> <%= payment_status(@order) %> · <%= fulfillment_status(@order) %></p>
+</section>
+
+<div class="cart">
+    <ul class="cart-lines">
+        <% for line in @lines %>
+            <li class="cart-line checkout-line">
+                <% if line["image"] %>
+                    <img src="<%= sized_image(line["image"]["url"], 200) %>" alt="<%= line["image"]["altText"] ?? line["title"] %>" width="96" height="96">
+                <% end %>
+                <div class="line-info">
+                    <span><strong><%= line["title"] %></strong></span>
+                    <% if line["variantTitle"].present? && line["variantTitle"] != "Default Title" %><span class="muted"><%= line["variantTitle"] %></span><% end %>
+                    <span class="muted"><%= t("cart.quantity_of", {"count": line["quantity"]}) %></span>
+                </div>
+                <span class="line-total"><%= money(line["price"]) %></span>
+            </li>
+        <% end %>
+    </ul>
+
+    <aside class="summary">
+        <div class="summary-row"><span><%= t("account.subtotal") %></span><span><%= money(@order["subtotal"]) %></span></div>
+        <div class="summary-row"><span><%= t("account.shipping") %></span><span><%= money(@order["totalShipping"]) %></span></div>
+        <div class="summary-row"><span><%= t("account.tax") %></span><span><%= money(@order["totalTax"]) %></span></div>
+        <div class="summary-row"><span><%= t("account.total") %></span><strong><%= money(@order["totalPrice"]) %></strong></div>
+        <% unless @order["shippingAddress"].nil? %>
+            <h2 class="summary-title"><%= t("account.ship_to") %></h2>
+            <address><%- @order["shippingAddress"]["formatted"].map { |line| h(line) }.join("<br>") %></address>
+        <% end %>
+    </aside>
+</div>

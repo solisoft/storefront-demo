@@ -1,0 +1,4 @@
+[package]
+name = "shopify-stub"
+version = "0.1.0"
+soli_version = "3.1.0"

@@ -1,0 +1,27 @@
+{
+  "data": {
+    "localization": {
+      "country": {"isoCode": "CA", "currency": {"isoCode": "CAD"}},
+      "availableCountries": [
+        {
+          "isoCode": "CA",
+          "name": "Canada",
+          "currency": {"isoCode": "CAD", "symbol": "$"},
+          "availableLanguages": [{"isoCode": "EN", "endonymName": "English"}, {"isoCode": "FR", "endonymName": "français"}]
+        },
+        {
+          "isoCode": "FR",
+          "name": "France",
+          "currency": {"isoCode": "EUR", "symbol": "€"},
+          "availableLanguages": [{"isoCode": "FR", "endonymName": "français"}]
+        },
+        {
+          "isoCode": "US",
+          "name": "",
+          "currency": {"isoCode": "USD", "symbol": "$"},
+          "availableLanguages": [{"isoCode": "EN", "endonymName": "English"}]
+        }
+      ]
+    }
+  }
+}

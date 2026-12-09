@@ -1,0 +1,15 @@
+<% speak(locale) %>
+<% if open %>
+<div class="search-box" soli-click-away="close">
+<% else %>
+<div class="search-box">
+<% end %>
+    <form class="search" action="/search" method="get" role="search">
+        <input type="text" enterkeyhint="search" name="q" placeholder="<%= translated("search.placeholder") %>" value="<%= q %>" aria-label="<%= translated("search.placeholder") %>" autocomplete="off" aria-controls="search-results" aria-expanded="<%= open ? "true" : "false" %>" soli-change="type" soli-debounce="250">
+    </form>
+    <% if open %>
+        <div id="search-results" class="search-results" soli-window-keydown="key">
+            <%- partial("live/search_results", {"q": q, "results": results, "error": error}) %>
+        </div>
+    <% end %>
+</div>

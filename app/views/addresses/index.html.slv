@@ -1,0 +1,52 @@
+<section class="page-head">
+    <p class="eyebrow"><%= t("account.title") %></p>
+    <h1><%= t("addresses.title") %></h1>
+</section>
+
+<%- partial("account/nav", {"current": "addresses"}) %>
+
+<% if @addresses.empty? %>
+    <p class="empty"><%= t("addresses.none") %></p>
+<% end %>
+<ul class="addresses">
+    <% for address in @addresses %>
+        <% is_default = address["id"] == @default_id %>
+        <li class="address-card">
+            <% if is_default %><p class="eyebrow"><%= t("addresses.default") %></p><% end %>
+            <address><%- address["formatted"].map { |line| h(line) }.join("<br>") %></address>
+            <div class="address-actions">
+                <% unless is_default %>
+                    <form method="post" action="/account/addresses/default">
+                        <%- csrf_field() %>
+                        <input type="hidden" name="address_id" value="<%= address["id"] %>">
+                        <button type="submit" class="link-button"><%= t("addresses.make_default") %></button>
+                    </form>
+                <% end %>
+                <form method="post" action="/account/addresses/delete">
+                    <%- csrf_field() %>
+                    <input type="hidden" name="address_id" value="<%= address["id"] %>">
+                    <button type="submit" class="link-button" aria-label="<%= t("addresses.delete_named", {"address": address["formatted"].join(", ")}) %>"><%= t("addresses.delete") %></button>
+                </form>
+            </div>
+            <details>
+                <summary><%= t("addresses.edit") %></summary>
+                <form class="account-form" method="post" action="/account/addresses/update">
+                    <%- csrf_field() %>
+                    <input type="hidden" name="address_id" value="<%= address["id"] %>">
+                    <%- partial("addresses/fields", {"address": address, "countries": @countries, "is_default": is_default}) %>
+                    <button type="submit" class="button"><%= t("addresses.update") %></button>
+                </form>
+            </details>
+        </li>
+    <% end %>
+</ul>
+
+<section>
+    <h2 class="section-title" id="new-address"><%= t("addresses.new") %></h2>
+    <% if @error %><p class="flash flash-error" role="alert"><%= @error %></p><% end %>
+    <form class="account-form" method="post" action="/account/addresses" aria-labelledby="new-address">
+        <%- csrf_field() %>
+        <%- partial("addresses/fields", {"address": @draft, "countries": @countries, "is_default": @addresses.empty?}) %>
+        <button type="submit" class="button"><%= t("addresses.add") %></button>
+    </form>
+</section>

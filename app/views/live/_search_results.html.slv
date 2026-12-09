@@ -1,0 +1,20 @@
+<% if error %>
+    <p class="search-note" role="status"><%= error %></p>
+<% elsif results.empty? %>
+    <p class="search-note" role="status"><%= translated("search.no_products_for", {"term": q}) %></p>
+<% else %>
+    <ul role="listbox" aria-label="<%= translated("search.suggestions") %>">
+        <% for result in results %>
+            <li role="option" soli-key="<%= result["handle"] %>">
+                <a href="/products/<%= result["handle"] %>">
+                    <% if result["image"] %>
+                        <img src="<%= sized_image(result["image"], 96) %>" alt="<%= result["alt"] %>" width="40" height="40">
+                    <% end %>
+                    <span class="search-title"><%= result["title"] %></span>
+                    <span class="search-price"><%= money(result["price"]) %></span>
+                </a>
+            </li>
+        <% end %>
+    </ul>
+    <a class="search-all" href="/search?q=<%= url_encode(q) %>"><%= translated("search.see_all") %></a>
+<% end %>

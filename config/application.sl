@@ -110,3 +110,6 @@
 #
 # `enable_security_headers` / `disable_security_headers` toggle the
 # whole bundle.
+
+# Shopify signs its webhooks (HMAC); they carry no CSRF token.
+skip_csrf("/webhooks/shopify")

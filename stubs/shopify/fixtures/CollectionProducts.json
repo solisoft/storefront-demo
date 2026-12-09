@@ -1,0 +1,158 @@
+{
+ "data": {
+  "collection": {
+   "handle": "stub-men",
+   "title": "Stub Men",
+   "description": "Men's things from the stub",
+   "products": {
+    "filters": [],
+    "nodes": [
+     {
+      "id": "gid://shopify/Product/stub-slides",
+      "handle": "stub-slides",
+      "title": "Stub Slides",
+      "featuredImage": {
+       "url": "https://cdn.shopify.com/stub/stub-slides.jpg",
+       "altText": null
+      },
+      "priceRange": {
+       "minVariantPrice": {
+        "amount": "35.0",
+        "currencyCode": "CAD"
+       }
+      },
+      "compareAtPriceRange": {
+       "minVariantPrice": null
+      },
+      "availableForSale": true,
+      "options": [
+       {
+        "name": "Size",
+        "optionValues": [
+         {
+          "name": "Small"
+         },
+         {
+          "name": "Medium"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "id": "gid://shopify/Product/stub-hoodie",
+      "handle": "stub-hoodie",
+      "title": "Stub Hoodie",
+      "featuredImage": {
+       "url": "https://cdn.shopify.com/stub/stub-hoodie.jpg",
+       "altText": null
+      },
+      "priceRange": {
+       "minVariantPrice": {
+        "amount": "90.0",
+        "currencyCode": "CAD"
+       }
+      },
+      "compareAtPriceRange": {
+       "minVariantPrice": null
+      },
+      "availableForSale": true,
+      "options": [
+       {
+        "name": "Size",
+        "optionValues": [
+         {
+          "name": "Small"
+         },
+         {
+          "name": "Medium"
+         },
+         {
+          "name": "Large"
+         }
+        ]
+       },
+       {
+        "name": "Color",
+        "optionValues": [
+         {
+          "name": "Green"
+         },
+         {
+          "name": "Red"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "id": "gid://shopify/Product/stub-cap",
+      "handle": "stub-cap",
+      "title": "Stub Cap",
+      "featuredImage": {
+       "url": "https://cdn.shopify.com/stub/stub-cap.jpg",
+       "altText": null
+      },
+      "priceRange": {
+       "minVariantPrice": {
+        "amount": "20.0",
+        "currencyCode": "CAD"
+       }
+      },
+      "compareAtPriceRange": {
+       "minVariantPrice": null
+      },
+      "availableForSale": false,
+      "options": [
+       {
+        "name": "Color",
+        "optionValues": [
+         {
+          "name": "Red"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "id": "gid://shopify/Product/stub-tee",
+      "handle": "stub-tee",
+      "title": "Stub Tee",
+      "featuredImage": {
+       "url": "https://cdn.shopify.com/stub/stub-tee.jpg",
+       "altText": null
+      },
+      "priceRange": {
+       "minVariantPrice": {
+        "amount": "40.0",
+        "currencyCode": "CAD"
+       }
+      },
+      "compareAtPriceRange": {
+       "minVariantPrice": null
+      },
+      "availableForSale": true,
+      "options": [
+       {
+        "name": "Size",
+        "optionValues": [
+         {
+          "name": "Large"
+         }
+        ]
+       },
+       {
+        "name": "Color",
+        "optionValues": [
+         {
+          "name": "Green"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  }
+ }
+}

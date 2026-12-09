@@ -1,0 +1,29 @@
+{
+ "data": {
+  "search": {
+   "nodes": [
+    {
+     "id": "gid://shopify/Product/stub-slides",
+     "handle": "stub-slides",
+     "title": "Stub Slides",
+     "featuredImage": {
+      "url": "https://cdn.shopify.com/stub/stub-slides.jpg",
+      "altText": null
+     },
+     "priceRange": {
+      "minVariantPrice": {
+       "amount": "35.0",
+       "currencyCode": "CAD"
+      }
+     },
+     "compareAtPriceRange": {
+      "minVariantPrice": {
+       "amount": "45.0",
+       "currencyCode": "CAD"
+      }
+     }
+    }
+   ]
+  }
+ }
+}

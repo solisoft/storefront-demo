@@ -1,0 +1,44 @@
+<section class="page-head">
+    <h1><%= t("cart.title") %></h1>
+</section>
+
+<% if @lines.empty? %>
+    <p class="empty"><%= t("cart.empty") %> <a href="/"><%= t("cart.keep_shopping") %></a>.</p>
+<% else %>
+    <div class="cart">
+        <ul class="cart-lines">
+            <% for line in @lines %>
+                <% variant = line["merchandise"] %>
+                <li class="cart-line">
+                    <% if variant["image"] %>
+                        <img src="<%= sized_image(variant["image"]["url"], 200) %>" alt="<%= variant["image"]["altText"] ?? variant["product"]["title"] %>" width="96" height="96">
+                    <% end %>
+                    <div class="line-info">
+                        <a href="/products/<%= variant["product"]["handle"] %>"><%= variant["product"]["title"] %></a>
+                        <% if variant["title"] != "Default Title" %><span class="muted"><%= variant["title"] %></span><% end %>
+                        <span class="muted"><%= t("cart.each", {"price": money(variant["price"])}) %></span>
+                    </div>
+                    <form class="line-qty" method="post" action="/cart/lines/update">
+                        <%- csrf_field() %>
+                        <input type="hidden" name="line_id" value="<%= line["id"] %>">
+                        <input type="number" name="quantity" value="<%= line["quantity"] %>" min="0" max="99" aria-label="<%= t("cart.quantity") %>">
+                        <button type="submit" class="link-button"><%= t("cart.update") %></button>
+                    </form>
+                    <span class="line-total"><%= money(line["cost"]["totalAmount"]) %></span>
+                    <form method="post" action="/cart/lines/remove">
+                        <%- csrf_field() %>
+                        <input type="hidden" name="line_id" value="<%= line["id"] %>">
+                        <button type="submit" class="link-button" aria-label="<%= t("cart.remove_named", {"title": variant["product"]["title"]}) %>"><%= t("cart.remove") %></button>
+                    </form>
+                </li>
+            <% end %>
+        </ul>
+
+        <aside class="summary">
+            <div class="summary-row"><span><%= t("cart.subtotal") %></span><strong><%= money(@cart["cost"]["subtotalAmount"]) %></strong></div>
+            <p class="muted"><%= t("cart.taxes") %></p>
+            <a class="button" href="/checkout"><%= t("cart.checkout") %></a>
+            <p class="muted small"><%= t("cart.hosted") %></p>
+        </aside>
+    </div>
+<% end %>

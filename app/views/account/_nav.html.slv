@@ -1,0 +1,10 @@
+<%# The account pages' menu, and the sign-out form (a POST with its CSRF token) %>
+<nav class="account-nav" aria-label="<%= t("account.nav_label") %>">
+    <a href="/account"<%= current == "account" ? " aria-current=\"page\"" : "" %>><%= t("account.title") %></a>
+    <a href="/account/addresses"<%= current == "addresses" ? " aria-current=\"page\"" : "" %>><%= t("addresses.title") %></a>
+    <a href="/account/profile"<%= current == "profile" ? " aria-current=\"page\"" : "" %>><%= t("account.profile") %></a>
+    <form method="post" action="/account/logout">
+        <%- csrf_field() %>
+        <button type="submit" class="link-button"><%= t("account.sign_out") %></button>
+    </form>
+</nav>

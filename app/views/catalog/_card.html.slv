@@ -1,0 +1,16 @@
+<% price = product["priceRange"]["minVariantPrice"] %>
+<% compare_at = product.dig("compareAtPriceRange", "minVariantPrice") %>
+<a class="card" href="/products/<%= product["handle"] %>">
+    <div class="card-image">
+        <% if product["featuredImage"] %>
+            <img src="<%= sized_image(product["featuredImage"]["url"], 600) %>" alt="<%= product["featuredImage"]["altText"] ?? product["title"] %>" loading="lazy" width="600" height="600">
+        <% end %>
+    </div>
+    <div class="card-body">
+        <span class="card-title"><%= product["title"] %></span>
+        <span class="card-price">
+            <% if on_sale?(price, compare_at) %><s><%= money(compare_at) %></s><% end %>
+            <%= money(price) %>
+        </span>
+    </div>
+</a>

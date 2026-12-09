@@ -1,0 +1,46 @@
+<% speak(locale) %>
+<button type="button" class="cart-link" soli-click="toggle" aria-expanded="<%= open ? "true" : "false" %>" aria-controls="cart-drawer">
+    <%= translated("nav.cart") %> <span class="badge"><%= count %></span>
+</button>
+<% if open %>
+    <div class="drawer-backdrop" soli-click="close"></div>
+    <aside id="cart-drawer" class="drawer" role="dialog" aria-label="<%= translated("cart.title") %>" soli-window-keydown="key">
+        <header class="drawer-head">
+            <h2><%= translated("cart.title") %></h2>
+            <button type="button" class="drawer-close" soli-click="close" aria-label="<%= translated("cart.close") %>">&times;</button>
+        </header>
+        <% if error %>
+            <p class="flash flash-error" role="alert"><%= error %></p>
+        <% end %>
+        <% if lines.empty? %>
+            <p class="empty"><%= translated("cart.empty") %></p>
+        <% else %>
+            <ul class="drawer-lines">
+                <% for line in lines %>
+                    <li class="drawer-line" soli-key="<%= line["id"] %>">
+                        <% if line["image"] %>
+                            <img src="<%= sized_image(line["image"], 160) %>" alt="<%= line["alt"] %>" width="64" height="64">
+                        <% end %>
+                        <div class="line-info">
+                            <a href="/products/<%= line["handle"] %>"><%= line["title"] %></a>
+                            <% if line["option"] %><span class="muted"><%= line["option"] %></span><% end %>
+                            <div class="stepper">
+                                <button type="button" soli-click="quantity" soli-value-line="<%= line["id"] %>" soli-value-quantity="<%= line["quantity"] - 1 %>" aria-label="<%= translated("cart.one_less", {"title": line["title"]}) %>">&minus;</button>
+                                <span aria-live="polite"><%= line["quantity"] %></span>
+                                <button type="button" soli-click="quantity" soli-value-line="<%= line["id"] %>" soli-value-quantity="<%= line["quantity"] + 1 %>" aria-label="<%= translated("cart.one_more", {"title": line["title"]}) %>" <%= line["quantity"] >= 99 ? "disabled" : "" %>>+</button>
+                                <button type="button" class="link-button" soli-click="quantity" soli-value-line="<%= line["id"] %>" soli-value-quantity="0"><%= translated("cart.remove") %></button>
+                            </div>
+                        </div>
+                        <span class="line-total"><%= money(line["total"]) %></span>
+                    </li>
+                <% end %>
+            </ul>
+            <footer class="drawer-foot">
+                <div class="summary-row"><span><%= translated("cart.subtotal") %></span><strong><%= money(subtotal) %></strong></div>
+                <p class="muted small"><%= translated("cart.taxes") %></p>
+                <a class="button" href="/checkout"><%= translated("cart.checkout") %></a>
+                <a class="drawer-full" href="/cart"><%= translated("cart.view_full") %></a>
+            </footer>
+        <% end %>
+    </aside>
+<% end %>

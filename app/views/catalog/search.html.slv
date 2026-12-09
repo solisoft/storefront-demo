@@ -1,0 +1,12 @@
+<section class="page-head">
+    <h1><%= @term.blank? ? t("search.title") : t("search.results_for", {"term": @term}) %></h1>
+</section>
+
+<% if @term.present? && @products.empty? %>
+    <p class="empty"><%= t("search.no_match", {"term": @term}) %></p>
+<% end %>
+<div class="grid">
+    <% for product in @products %>
+        <%- partial("catalog/card", {"product": product}) %>
+    <% end %>
+</div>

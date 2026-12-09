@@ -1,40 +1,105 @@
 <!DOCTYPE html>
-<html lang="en" class="h-full">
+<html lang="<%= Market.locale %>">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title><%= title %> - Soli App</title>
-
-    <%# Share tags (Open Graph, Twitter card, canonical): every layout carries
-        them. Actions set @title and @description; @og_image overrides the
-        default image. See app/views/CLAUDE.md. %>
-    <% share_description = description ?? "A web app built with Soli." %>
-    <% share_url = absolute_url(req ? req["path"] : "/") %>
+    <% site_name = t("site.name") %>
+    <title><%= title %> · <%= site_name %></title>
+    <% share_description = description.blank? ? t("site.tagline") : description %>
+    <% page_path = req ? req["path"] : "/" %>
+    <% share_url = absolute_url(page_path) %>
     <meta name="description" content="<%= share_description %>">
     <link rel="canonical" href="<%= share_url %>">
-    <meta property="og:type" content="website">
-    <meta property="og:site_name" content="Soli App">
-    <meta property="og:title" content="<%= title %> - Soli App">
+    <%# The page in each of the app's languages (?locale= sets it, see app/middleware/market.sl) %>
+    <% for code in Market.LOCALES.keys %>
+    <link rel="alternate" hreflang="<%= code %>" href="<%= Site.localized(page_path, code) %>">
+    <% end %>
+    <link rel="alternate" hreflang="x-default" href="<%= share_url %>">
+    <% share_image = og_image ?? absolute_url("/images/og.png") %>
+    <meta property="og:type" content="<%= og_type ?? "website" %>">
+    <meta property="og:site_name" content="<%= site_name %>">
+    <meta property="og:locale" content="<%= Market.locale == "fr" ? "fr_CA" : "en_CA" %>">
+    <meta property="og:title" content="<%= title %> · <%= site_name %>">
     <meta property="og:description" content="<%= share_description %>">
     <meta property="og:url" content="<%= share_url %>">
-    <meta property="og:image" content="<%= absolute_url(og_image ?? "/images/og.png") %>">
-    <meta property="og:image:width" content="1200">
-    <meta property="og:image:height" content="630">
+    <meta property="og:image" content="<%= share_image %>">
     <meta name="twitter:card" content="summary_large_image">
-
-    <!-- Tailwind CSS (compiled) -->
-    <link rel="stylesheet" href="<%= public_path("css/application.css") %>">
-
-    <!-- Google Fonts -->
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <meta name="twitter:title" content="<%= title %> · <%= site_name %>">
+    <meta name="twitter:description" content="<%= share_description %>">
+    <meta name="twitter:image" content="<%= share_image %>">
+    <link rel="stylesheet" href="<%= public_path("css/store.css") %>">
 </head>
-<body class="min-h-full bg-slate-950 text-white font-sans antialiased">
-    <%= yield %>
+<body>
+    <%# Country (Shopify prices and stocks for it) and language. A plain form:
+        it works without JavaScript and reloads this page in the new market. %>
+    <div class="market-bar">
+        <form class="wrap market" method="post" action="/localization" aria-label="<%= t("market.label") %>">
+            <%- csrf_field() %>
+            <input type="hidden" name="return_to" value="<%= page_path %>">
+            <% current_country = Market.country %>
+            <label><span class="market-label"><%= t("market.country") %></span>
+                <select name="country">
+                    <% for country in Market.countries %>
+                        <option value="<%= country["code"] %>"<%= country["code"] == current_country ? " selected" : "" %>><%= country["name"] %> (<%= country["currency"] %>)</option>
+                    <% end %>
+                </select>
+            </label>
+            <label><span class="market-label"><%= t("market.language") %></span>
+                <select name="locale">
+                    <% for code in Market.LOCALES.keys %>
+                        <option value="<%= code %>" lang="<%= code %>"<%= code == Market.locale ? " selected" : "" %>><%= Market.LOCALES[code] %></option>
+                    <% end %>
+                </select>
+            </label>
+            <button type="submit" class="link-button"><%= t("market.apply") %></button>
+        </form>
+    </div>
+    <header class="site-header">
+        <div class="wrap header-row">
+            <a class="brand" href="/">Soli<span>Storefront</span></a>
+            <nav class="main-nav">
+                <a href="/collections/men"><%= t("nav.men") %></a>
+                <a href="/collections/women"><%= t("nav.women") %></a>
+                <a href="/collections/unisex"><%= t("nav.unisex") %></a>
+            </nav>
+            <%# The live "search" view (one per session) suggests products as one
+                types; the mount URL hands it the page's term. Without
+                JavaScript this is the plain GET /search form. %>
+            <div class="search-mount" data-live-root data-liveview-url="/live/socket/search?q=<%= url_encode(term.to_s) %>">
+                <div class="search-box">
+                    <form class="search" action="/search" method="get" role="search">
+                        <input type="text" enterkeyhint="search" name="q" placeholder="<%= t("search.placeholder") %>" value="<%= term.to_s %>" aria-label="<%= t("search.placeholder") %>" autocomplete="off">
+                    </form>
+                </div>
+            </div>
+            <%# The customer's first name once signed in (kept in the session at
+                sign-in: no Customer Account API call per page) %>
+            <% customer_name = Session.get("customer_name") %>
+            <% if Session.get("customer_access_token").present? %>
+                <a class="account-link" href="/account"><%= customer_name.blank? ? t("account.title") : customer_name %></a>
+            <% else %>
+                <a class="account-link" href="/account/login"><%= t("account.sign_in") %></a>
+            <% end %>
+            <%# The live "cart" view (one per session) turns this link into the cart drawer %>
+            <div class="cart-mount" data-live-root data-liveview-url="/live/socket/cart">
+                <a class="cart-link" href="/cart"><%= t("nav.cart") %> <span class="badge"><%= cart_count() %></span></a>
+            </div>
+        </div>
+    </header>
 
-    <!-- HTMx + Alpine.js (Soli's default client stack — see /docs/core-concepts/client-interactivity) -->
-    <script defer src="<%= public_path("js/htmx.min.js") %>"></script>
-    <script defer src="<%= public_path("js/alpine.min.js") %>"></script>
+    <% Session.flashes.each do |f| %>
+        <div class="wrap"><p class="flash flash-<%= f["type"] %>"><%= f["message"] %></p></div>
+    <% end %>
+
+    <main class="wrap">
+        <%= yield %>
+    </main>
+
+    <footer class="site-footer">
+        <div class="wrap">
+            <%= t("site.footer") %>
+        </div>
+    </footer>
+    <script src="/live/client.js"></script>
 </body>
 </html>

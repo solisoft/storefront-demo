@@ -1,0 +1,31 @@
+<section class="page-head">
+    <p class="eyebrow"><%= t("checkout.eyebrow") %></p>
+    <h1><%= t("checkout.title") %></h1>
+    <p class="lede"><%= t("checkout.lede") %></p>
+</section>
+
+<div class="cart">
+    <ul class="cart-lines">
+        <% for line in @lines %>
+            <% variant = line["merchandise"] %>
+            <li class="cart-line checkout-line">
+                <% if variant["image"] %>
+                    <img src="<%= sized_image(variant["image"]["url"], 200) %>" alt="<%= variant["image"]["altText"] ?? variant["product"]["title"] %>" width="96" height="96">
+                <% end %>
+                <div class="line-info">
+                    <span><strong><%= variant["product"]["title"] %></strong></span>
+                    <% if variant["title"] != "Default Title" %><span class="muted"><%= variant["title"] %></span><% end %>
+                    <span class="muted"><%= t("cart.quantity_of", {"count": line["quantity"]}) %></span>
+                </div>
+                <span class="line-total"><%= money(line["cost"]["totalAmount"]) %></span>
+            </li>
+        <% end %>
+    </ul>
+
+    <aside class="summary">
+        <div class="summary-row"><span><%= t("cart.subtotal") %></span><strong><%= money(@cart["cost"]["subtotalAmount"]) %></strong></div>
+        <div class="summary-row"><span><%= t("cart.total") %></span><strong><%= money(@cart["cost"]["totalAmount"]) %></strong></div>
+        <p class="muted small"><%= t("cart.shopify_cart") %> <code><%= @cart["id"].split("?").first.split("/").last %></code></p>
+        <a class="button" href="/cart"><%= t("cart.back") %></a>
+    </aside>
+</div>

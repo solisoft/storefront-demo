@@ -41,3 +41,10 @@ coverage/
 
 # The EUI publisher key: clients pin it, and it signs the manifest. Never public.
 config/eui_publisher.pkcs8
+
+# The Shopify stub's customers (one file per sign-in), cleared by bin/test
+/stubs/shopify/tmp/
+
+# Local soli-proxy configuration (this machine's paths and domains)
+/app.infos
+/config.toml

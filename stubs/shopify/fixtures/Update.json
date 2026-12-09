@@ -1,0 +1,52 @@
+{
+ "data": {
+  "cartLinesUpdate": {
+   "cart": {
+    "id": "gid://shopify/Cart/stub-cart?key=k",
+    "checkoutUrl": "https://stub.myshopify.test/cart/c/stub-cart?key=k",
+    "totalQuantity": 2,
+    "cost": {
+     "subtotalAmount": {
+      "amount": "70.0",
+      "currencyCode": "CAD"
+     },
+     "totalAmount": {
+      "amount": "70.0",
+      "currencyCode": "CAD"
+     }
+    },
+    "lines": {
+     "nodes": [
+      {
+       "id": "gid://shopify/CartLine/1",
+       "quantity": 2,
+       "cost": {
+        "totalAmount": {
+         "amount": "70.0",
+         "currencyCode": "CAD"
+        }
+       },
+       "merchandise": {
+        "id": "gid://shopify/ProductVariant/2",
+        "title": "Medium",
+        "price": {
+         "amount": "35.0",
+         "currencyCode": "CAD"
+        },
+        "image": {
+         "url": "https://cdn.shopify.com/stub/slides.jpg",
+         "altText": null
+        },
+        "product": {
+         "title": "Stub Slides",
+         "handle": "stub-slides"
+        }
+       }
+      }
+     ]
+    }
+   },
+   "userErrors": []
+  }
+ }
+}

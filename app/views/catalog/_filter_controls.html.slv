@@ -1,0 +1,33 @@
+<%# The filter form's controls. Below 820px they fold into the summary
+    "Filters"; on a wide screen the panel is always shown. %>
+<% if panel %>
+<details class="filters-panel" open>
+<% else %>
+<details class="filters-panel">
+<% end %>
+    <summary soli-click="panel"><%= translated("filters.title") %></summary>
+    <% for facet in facets %>
+        <fieldset class="facet" soli-key="facet-<%= facet["name"] %>">
+            <legend><%= facet["name"] %></legend>
+            <%- partial("catalog/facet_values", {"facet": facet}) %>
+        </fieldset>
+    <% end %>
+    <fieldset class="facet">
+        <legend><%= translated("filters.price") %></legend>
+        <div class="facet-price">
+            <input type="number" name="min" min="0" step="1" inputmode="numeric" value="<%= choice["min"] %>" placeholder="<%= price_floor %>" aria-label="<%= translated("filters.lowest") %>" soli-change="price" soli-debounce="500">
+            <span aria-hidden="true">&ndash;</span>
+            <input type="number" name="max" min="0" step="1" inputmode="numeric" value="<%= choice["max"] %>" placeholder="<%= price_ceiling %>" aria-label="<%= translated("filters.highest") %>" soli-change="price" soli-debounce="500">
+        </div>
+    </fieldset>
+    <fieldset class="facet">
+        <legend><%= translated("filters.availability") %></legend>
+        <label class="facet-value"><input type="checkbox" name="stock" value="1"<%= choice["stock"] ? " checked" : "" %> soli-change="stock"> <%= translated("filters.in_stock_only") %></label>
+    </fieldset>
+    <div class="filters-actions">
+        <% unless live %><button type="submit" class="button"><%= translated("filters.apply") %></button><% end %>
+        <% if CollectionFilters.active?(choice) %>
+            <a class="filters-clear" href="/collections/<%= handle %><%= choice["sort"] == "best" ? "" : "?sort=" + choice["sort"] %>" soli-click="clear"><%= translated("filters.clear") %></a>
+        <% end %>
+    </div>
+</details>

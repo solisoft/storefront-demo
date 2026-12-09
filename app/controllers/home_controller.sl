@@ -1,18 +1,22 @@
-# Home controller - handles the root routes
+# The shop's front page
 
 class HomeController < Controller
+  static {
+    this.layout = "application"
+  }
+
   # GET /
   def index
-    @title = "Welcome"
-    @description = "A web app built with Soli."
+    data = Shopify.home
+    @shop = data["shop"]
+    @title = @shop["name"]
+    @description = @shop["description"]
+    @collections = data["collections"]["nodes"]
+    @products = data["products"]["nodes"]
   end
 
   # GET /health
   def health
-    {
-      "status": 200,
-      "headers": {"Content-Type": "application/json"},
-      "body": "{\"status\":\"ok\"}"
-    }
+    render_json({"status": "ok"})
   end
 end

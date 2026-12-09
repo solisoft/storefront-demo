@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Runs the specs with the Shopify stub (stubs/shopify) listening
+# where .env.test's SHOPIFY_API_URL points. Arguments go to `soli test`.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+soli=${SOLI:-soli}   # SOLI=/path/to/soli runs another build
+
+port=$(sed -n 's#^SHOPIFY_API_URL=http://127.0.0.1:\([0-9]*\)/.*#\1#p' .env.test)
+if [ -z "$port" ]; then
+  echo "bin/test: .env.test has no SHOPIFY_API_URL=http://127.0.0.1:<port>/graphql" >&2
+  exit 2
+fi
+if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+  echo "bin/test: port $port is already taken; free it or change SHOPIFY_API_URL in .env.test" >&2
+  exit 2
+fi
+
+# The stub keeps each signed-in customer's addresses here: start from none
+rm -rf stubs/shopify/tmp/customers
+
+log=$(mktemp -t shopify-stub.XXXXXX)
+(cd stubs/shopify && exec "$soli" serve . --port "$port" --strict-port) >"$log" 2>&1 &
+stub=$!
+trap 'kill "$stub" 2>/dev/null; wait "$stub" 2>/dev/null; rm -f "$log"' EXIT
+
+for _ in $(seq 1 50); do
+  curl -fs "http://127.0.0.1:$port/health" >/dev/null 2>&1 && break
+  if ! kill -0 "$stub" 2>/dev/null; then
+    echo "bin/test: the Shopify stub did not start:" >&2
+    cat "$log" >&2
+    exit 2
+  fi
+  sleep 0.1
+done
+
+"$soli" test "$@"

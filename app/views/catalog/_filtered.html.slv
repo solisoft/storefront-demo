@@ -1,0 +1,30 @@
+<%# A collection's filters and products. Rendered by the page (live: false: a
+    GET form with an Apply button) and by the live "filters" view (live:
+    true: every control sends its change over the socket). %>
+<%# Its own id once live: the view's first render (before `connect`) keeps
+    the page's #filtered with soli-ignore, and only a new key replaces it. %>
+<div class="filtered" id="<%= live ? "filtered-live" : "filtered" %>">
+    <form class="filters" id="filters-form" action="/collections/<%= handle %>" method="get" aria-label="<%= translated("filters.form") %>">
+        <% controls = {"handle": handle, "choice": choice, "facets": facets, "panel": panel, "live": live} %>
+        <%- partial("catalog/filter_controls", controls.merge({"price_floor": price_floor, "price_ceiling": price_ceiling})) %>
+    </form>
+    <div class="filtered-results">
+        <div class="filters-bar">
+            <p class="filters-count" role="status"><%= count_text("filters.count", count) %></p>
+            <label class="filters-sort"><%= translated("filters.sort") %>
+                <select name="sort" form="filters-form" soli-change="sort" aria-label="<%= translated("filters.sort_label") %>">
+                    <% for key in CollectionFilters.SORTS.keys %>
+                        <option value="<%= key %>"<%= choice["sort"] == key ? " selected" : "" %>><%= translated("filters.sorts." + key) %></option>
+                    <% end %>
+                </select>
+            </label>
+        </div>
+        <% if error %><p class="empty" role="alert"><%= error %></p><% end %>
+        <div class="grid">
+            <% for product in products %>
+                <%- partial("catalog/card", {"product": product}) %>
+            <% end %>
+        </div>
+        <% if products.empty? %><p class="empty"><%= translated("filters.none") %></p><% end %>
+    </div>
+</div>

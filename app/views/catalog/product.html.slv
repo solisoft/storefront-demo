@@ -1,0 +1,35 @@
+<% images = @product["images"]["nodes"] %>
+<%- json_ld(product_ld(@product, @variants)) %>
+<% trail = [[t("nav.home"), "/"]] %>
+<% collection = @product.dig("collections", "nodes")&.first %>
+<% trail.push([collection["title"], "/collections/" + collection["handle"]]) if collection %>
+<% trail.push([@product["title"], "/products/" + @product["handle"]]) %>
+<%- json_ld(breadcrumbs_ld(trail)) %>
+<nav class="breadcrumbs" aria-label="Breadcrumb">
+    <% for step in trail.first(trail.length - 1) %><a href="<%= step[1] %>"><%= step[0] %></a> <span aria-hidden="true">/</span> <% end %><span aria-current="page"><%= @product["title"] %></span>
+</nav>
+<div class="product">
+    <div class="gallery">
+        <% for image in images %>
+            <img src="<%= sized_image(image["url"], 900) %>" alt="<%= image["altText"] ?? @product["title"] %>" loading="lazy">
+        <% end %>
+    </div>
+
+    <div class="buy-box">
+        <% if @product["vendor"].present? %><p class="eyebrow"><%= @product["vendor"] %></p><% end %>
+        <h1><%= @product["title"] %></h1>
+        <%# The live "stock" view takes these controls over once its socket is up:
+            one view per product (a room), which a stock webhook updates. "Add to
+            cart" then goes over the socket and opens the cart drawer; without
+            JavaScript the form posts as usual. %>
+        <div data-live-root data-live-room="<%= @stock_room %>" data-liveview-url="/live/socket/stock?handle=<%= @product["handle"] %>&market=<%= @market %>">
+            <form class="add-form" method="post" action="/cart/lines" soli-submit="add">
+                <%- csrf_field() %>
+                <% controls = {"variants": @variants, "live_levels": {}, "stock_note": nil, "handle": @product["handle"]} %>
+                <%- partial("catalog/buy_controls", controls) %>
+            </form>
+        </div>
+
+        <div class="description"><%- @product["descriptionHtml"] %></div>
+    </div>
+</div>

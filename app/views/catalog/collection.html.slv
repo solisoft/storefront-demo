@@ -1,0 +1,8 @@
+<section class="page-head">
+    <h1><%= @collection["title"] %></h1>
+    <% if @collection["description"].present? %><p class="lede"><%= @collection["description"] %></p><% end %>
+</section>
+
+<div class="filters-mount" data-live-root data-liveview-url="<%= @mount_url %>">
+    <%- partial("catalog/filtered", @filtered.merge({"choice": @choice, "panel": false, "live": false})) %>
+</div>

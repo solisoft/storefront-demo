@@ -1,0 +1,11 @@
+<% speak(locale) %>
+<%# A room is rendered once for all its visitors, maybe while answering the
+    webhook: whoever renders it sets the room's language first (a live
+    template cannot call I18n itself). %>
+<% if handle.present? %>
+    <%# Submitted over the socket: no CSRF field (the room's markup is everyone's) %>
+    <form class="add-form" method="post" action="/cart/lines" soli-submit="add">
+        <% controls = {"variants": variants, "live_levels": live_levels, "stock_note": stock_note, "handle": handle} %>
+        <%- partial("catalog/buy_controls", controls) %>
+    </form>
+<% end %>

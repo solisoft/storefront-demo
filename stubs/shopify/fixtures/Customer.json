@@ -1,0 +1,55 @@
+{
+  "id": "gid://shopify/Customer/7001",
+  "firstName": "Ada",
+  "lastName": "Lovelace",
+  "emailAddress": {"emailAddress": "ada@example.test"},
+  "addresses": [
+    {
+      "id": "gid://shopify/CustomerAddress/1",
+      "firstName": "Ada",
+      "lastName": "Lovelace",
+      "company": "",
+      "address1": "12 Rue Sherbrooke",
+      "address2": "",
+      "city": "Montréal",
+      "zoneCode": "QC",
+      "territoryCode": "CA",
+      "zip": "H2X 1X8",
+      "phoneNumber": ""
+    }
+  ],
+  "defaultAddressId": "gid://shopify/CustomerAddress/1",
+  "nextAddressId": 2,
+  "orders": [
+    {
+      "id": "gid://shopify/Order/1002",
+      "name": "#1002",
+      "processedAt": "2026-11-28T15:04:00Z",
+      "financialStatus": "PAID",
+      "fulfillments": {"nodes": []},
+      "subtotal": {"amount": "70.0", "currencyCode": "CAD"},
+      "totalTax": {"amount": "10.5", "currencyCode": "CAD"},
+      "totalShipping": {"amount": "0.0", "currencyCode": "CAD"},
+      "totalPrice": {"amount": "80.5", "currencyCode": "CAD"},
+      "shippingAddress": {"formatted": ["Ada Lovelace", "12 Rue Sherbrooke", "Montréal QC H2X 1X8", "Canada"]},
+      "lineItems": {"nodes": [
+        {"title": "Stub Slides", "variantTitle": "Medium", "quantity": 2, "image": null, "price": {"amount": "35.0", "currencyCode": "CAD"}}
+      ]}
+    },
+    {
+      "id": "gid://shopify/Order/1001",
+      "name": "#1001",
+      "processedAt": "2026-10-03T09:30:00Z",
+      "financialStatus": "PAID",
+      "fulfillments": {"nodes": [{"status": "SUCCESS"}]},
+      "subtotal": {"amount": "45.0", "currencyCode": "CAD"},
+      "totalTax": {"amount": "6.75", "currencyCode": "CAD"},
+      "totalShipping": {"amount": "8.0", "currencyCode": "CAD"},
+      "totalPrice": {"amount": "59.75", "currencyCode": "CAD"},
+      "shippingAddress": {"formatted": ["Ada Lovelace", "12 Rue Sherbrooke", "Montréal QC H2X 1X8", "Canada"]},
+      "lineItems": {"nodes": [
+        {"title": "Stub Hoodie", "variantTitle": "Large", "quantity": 1, "image": null, "price": {"amount": "45.0", "currencyCode": "CAD"}}
+      ]}
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+<section class="page-head">
+    <p class="eyebrow"><%= t("account.title") %></p>
+    <h1><%= t("account.edit_profile") %></h1>
+</section>
+
+<%- partial("account/nav", {"current": "profile"}) %>
+
+<% if @error %><p class="flash flash-error" role="alert"><%= @error %></p><% end %>
+<form class="account-form" method="post" action="/account/profile">
+    <%- csrf_field() %>
+    <label><%= t("account.first_name") %> <input type="text" name="first_name" value="<%= @first_name %>" autocomplete="given-name" maxlength="255"></label>
+    <label><%= t("account.last_name") %> <input type="text" name="last_name" value="<%= @last_name %>" autocomplete="family-name" maxlength="255"></label>
+    <button type="submit" class="button"><%= t("account.save") %></button>
+</form>

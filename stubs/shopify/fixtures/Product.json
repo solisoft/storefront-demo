@@ -1,0 +1,70 @@
+{
+ "data": {
+  "product": {
+   "id": "gid://shopify/Product/stub-slides",
+   "handle": "stub-slides",
+   "title": "Stub Slides",
+   "vendor": "Stub Vendor",
+   "descriptionHtml": "<p>Slides <em>from</em> the stub.</p>",
+   "description": "Slides from the stub.",
+   "featuredImage": {
+    "url": "https://cdn.shopify.com/stub/slides.jpg",
+    "altText": null
+   },
+   "images": {
+    "nodes": [
+     {
+      "url": "https://cdn.shopify.com/stub/slides.jpg",
+      "altText": null
+     },
+     {
+      "url": "https://cdn.shopify.com/stub/slides-2.jpg",
+      "altText": null
+     }
+    ]
+   },
+   "options": [
+    {
+     "name": "Size",
+     "optionValues": [
+      {
+       "name": "Small"
+      },
+      {
+       "name": "Medium"
+      }
+     ]
+    }
+   ],
+   "variants": {
+    "nodes": [
+     {
+      "id": "gid://shopify/ProductVariant/1",
+      "title": "Small",
+      "availableForSale": false,
+      "price": {
+       "amount": "35.0",
+       "currencyCode": "CAD"
+      },
+      "compareAtPrice": null,
+      "image": null
+     },
+     {
+      "id": "gid://shopify/ProductVariant/2",
+      "title": "Medium",
+      "availableForSale": true,
+      "price": {
+       "amount": "35.0",
+       "currencyCode": "CAD"
+      },
+      "compareAtPrice": {
+       "amount": "45.0",
+       "currencyCode": "CAD"
+      },
+      "image": null
+     }
+    ]
+   }
+  }
+ }
+}
