@@ -2,9 +2,11 @@
 name = "storefront-demo"
 version = "0.1.0"
 main = "app.sl"
-# The soli this project is written for: at least this version, of this major.
-soli_version = "3.1.0"
-# soli_version = "=3.1.0"   # or pin exactly: soli fetches and runs this version here
+# Pinned: soli fetches and runs exactly this version here, and soli-proxy does
+# on the server. 3.3.1 is the first release whose LiveView connect carries the
+# mount URL's query (lang #1318). Keep it equal to SOLI_VERSION in
+# .github/workflows/ci.yml.
+soli_version = "=3.3.1"
 
 # `soli test --strict`: a run that checks nothing fails (no test ran, a test
 # without an assertion, `expect` without a matcher, an unexpected 500).

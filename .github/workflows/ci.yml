@@ -1,0 +1,306 @@
+# Check every push, and deploy storefront.solisoft.net (server s1) when the
+# default branch is green. Same server contract as ../crm and ../booking:
+#
+#   1. `check`  — format, lint, the specs against the Shopify stub and a real
+#                 SoliDB (coverage >= 90 %), then the app boots and answers
+#                 /up. Every branch and pull request.
+#   2. `deploy` — the default branch only, only when `check` is green:
+#                   a. rsync the repository into <sites_dir>/<site_dir>/, that
+#                      folder and no other;
+#                   b. soli-proxy deploy: start the idle slot, wait for /up,
+#                      switch traffic, stop the old one; then checks.
+#
+# The site folder must already exist on the server with its app.infos and its
+# .env: this workflow creates neither. Until the DEPLOY_HOST secret exists the
+# deploy job says what is missing and stops without failing.
+#
+# Runner: GitHub-hosted by default. A self-hosted one: set the repository
+# variable RUNS_ON = ["self-hosted","linux","x64","docker"].
+name: Check and deploy
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+# Read the repository, nothing else: the deploy goes over SSH with its own key.
+permissions:
+  contents: read
+
+# A newer push makes a running check pointless, but on the default branch the
+# run may be deploying: never cancel that halfway through an rsync.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_name != github.event.repository.default_branch }}
+
+env:
+  # The versions the gate checks with, pinned: a gate that checks with another
+  # interpreter than production did not check production. SOLI_VERSION equals
+  # soli_version in soli.toml, which soli-proxy runs on the server. Each
+  # download is checked against its SHA-256; changing a version means changing
+  # its checksum (soli publishes <asset>.sha256 with each release, SoliDB none:
+  #   curl -fsSL <url> | sha256sum).
+  SOLI_VERSION: "3.3.1"
+  SOLI_SHA256: "5589058e71b34ee1b5c8aee191c2cd0ff3d3cbbc2f9a293a277b2c59f86109a5" # soli-linux-amd64.tar.gz
+  SOLIDB_VERSION: "2.15.0"
+  SOLIDB_SHA256: "64ce9223e84ad581992a7b3ef9842accf01331799da6e5757a9dd8d07034e98b" # solidb-linux-amd64.tar.gz
+
+jobs:
+  check:
+    runs-on: ${{ fromJSON(vars.RUNS_ON || '"ubuntu-latest"') }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Install soli and solidb (pinned)
+        run: |
+          set -euo pipefail
+          fetch() {
+            local name="$1" repo="$2" want="$3" sha256="$4" tmp got
+            tmp="$(mktemp -d)"
+            # github.com sometimes answers 500 on a release asset for a minute.
+            curl -fsSL --retry 6 --retry-all-errors --retry-delay 10 \
+              "https://github.com/$repo/releases/download/v$want/$name-linux-amd64.tar.gz" \
+              -o "$tmp/pkg.tar.gz"
+            echo "$sha256  $tmp/pkg.tar.gz" | sha256sum -c - \
+              || { echo "$name $want: the download does not match its pinned SHA-256" >&2; exit 1; }
+            tar -xzf "$tmp/pkg.tar.gz" -C "$tmp"
+            sudo install -m 0755 "$(find "$tmp" -type f -name "$name" -perm -u+x | head -1)" \
+              "/usr/local/bin/$name"
+            rm -rf "$tmp"
+            got="$("$name" --version | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
+            [ "$got" = "$want" ] || { echo "$name: $got installed, $want expected" >&2; exit 1; }
+            echo "$name $got"
+          }
+          fetch soli   solisoft/soli_lang "$SOLI_VERSION"   "$SOLI_SHA256"
+          fetch solidb solisoft/solidb    "$SOLIDB_VERSION" "$SOLIDB_SHA256"
+
+      # SoliDB creates its admin account on first start from
+      # SOLIDB_ADMIN_PASSWORD: the account .env.test names, or every spec
+      # fails with a 401.
+      - name: Start SoliDB
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/solidb-data"
+          SOLIDB_ADMIN_PASSWORD="$(grep -E '^SOLIDB_PASSWORD=' .env.test | cut -d= -f2- | tr -d '"')"
+          export SOLIDB_ADMIN_PASSWORD
+          solidb --host 127.0.0.1 --port 6745 --data-dir "$RUNNER_TEMP/solidb-data" \
+            > "$RUNNER_TEMP/solidb.log" 2>&1 &
+          for i in $(seq 1 40); do
+            code="$(curl -s -o /dev/null -w '%{http_code}' -m 2 http://127.0.0.1:6745/_api/databases || true)"
+            [ "${code:-000}" != "000" ] && { echo "SoliDB answers (HTTP $code)"; exit 0; }
+            sleep 0.5
+          done
+          echo "SoliDB did not start:" >&2
+          tail -40 "$RUNNER_TEMP/solidb.log" >&2
+          exit 1
+
+      - name: Format
+        run: soli fmt --check
+
+      - name: Lint
+        run: soli lint
+
+      # bin/test starts the Shopify stub (stubs/shopify) where .env.test's
+      # SHOPIFY_API_URL points, then runs the specs: no spec reaches Shopify.
+      - name: Specs (coverage >= 90 %)
+        run: bin/test --coverage=xml --coverage-min 90.0
+
+      - name: Coverage report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: coverage
+          path: coverage/
+          if-no-files-found: ignore
+
+      # The app boots as on the server and answers /up. Booting compiles every
+      # handler, view and component: a missing view or a broken route fails
+      # here, not in production.
+      - name: The app boots and answers /up
+        env:
+          APP_ENV: test
+        run: |
+          set -euo pipefail
+          soli serve . --port 19556 --workers 1 > /tmp/boot.log 2>&1 &
+          pid=$!
+          code=000
+          for i in $(seq 1 45); do
+            code="$(curl -s -o /dev/null -w '%{http_code}' -m 2 http://127.0.0.1:19556/up || echo 000)"
+            [ "$code" = "200" ] && break
+            kill -0 $pid 2>/dev/null || { echo "the server stopped before answering" >&2; break; }
+            sleep 1
+          done
+          kill -TERM $pid 2>/dev/null || true
+          wait $pid 2>/dev/null || true
+          if [ "$code" != "200" ]; then
+            echo "/up answered $code, not 200:" >&2
+            tail -40 /tmp/boot.log >&2
+            exit 1
+          fi
+          echo "/up -> 200"
+
+  deploy:
+    name: deploy storefront.solisoft.net
+    needs: check
+    if: github.ref_name == github.event.repository.default_branch && github.event_name != 'pull_request'
+    runs-on: ${{ fromJSON(vars.RUNS_ON || '"ubuntu-latest"') }}
+    # Two close pushes must not interleave in the middle of an rsync, and a
+    # running deploy is never cancelled: that would leave a half-copied tree.
+    concurrency:
+      group: deploy-storefront
+      cancel-in-progress: false
+    environment:
+      name: production
+      url: https://${{ vars.DEPLOY_DOMAIN || 'storefront.solisoft.net' }}
+    env:
+      HOST: ${{ secrets.DEPLOY_HOST }}
+      USER: ${{ vars.DEPLOY_USER || 'rocky' }}
+      SITES_DIR: ${{ vars.DEPLOY_SITES_DIR || '/home/rocky/sites' }}
+      # DOMAIN: what the site answers to. SITE_DIR: its folder under sites/.
+      # APP: the `name` in the server's app.infos, the id soli-proxy uses.
+      DOMAIN: ${{ vars.DEPLOY_DOMAIN || 'storefront.solisoft.net' }}
+      SITE_DIR: ${{ vars.DEPLOY_SITE_DIR || vars.DEPLOY_DOMAIN || 'storefront.solisoft.net' }}
+      APP: ${{ vars.DEPLOY_APP || vars.DEPLOY_DOMAIN || 'storefront.solisoft.net' }}
+      PROXY_CONF: ${{ vars.DEPLOY_PROXY_CONF || '/home/rocky/proxy.conf' }}
+      # The pids serving THIS site (s1 hosts many), recognised by their command
+      # line and working directory, not the binary: soli-proxy runs the soli
+      # that soli.toml pins, from its cache.
+      PIDS: |
+        for x in $(pgrep -f -- " serve \. --port" 2>/dev/null); do
+          if [ "$(readlink /proc/$x/cwd 2>/dev/null)" = "${{ vars.DEPLOY_SITES_DIR || '/home/rocky/sites' }}/${{ vars.DEPLOY_SITE_DIR || vars.DEPLOY_DOMAIN || 'storefront.solisoft.net' }}" ]; then
+            echo $x
+          fi
+        done
+      PROBE: |
+        p=$(for x in $(pgrep -f -- " serve \. --port" 2>/dev/null); do
+              if [ "$(readlink /proc/$x/cwd 2>/dev/null)" = "${{ vars.DEPLOY_SITES_DIR || '/home/rocky/sites' }}/${{ vars.DEPLOY_SITE_DIR || vars.DEPLOY_DOMAIN || 'storefront.solisoft.net' }}" ]; then
+                tr "\0" "\n" < /proc/$x/cmdline | grep -A1 -- "--port" | tail -1
+              fi
+            done | sort -u | tail -1)
+        [ -n "$p" ] || { echo 000; exit 0; }
+        curl -s -o /dev/null -w "%{http_code}" -m 5 "http://127.0.0.1:$p/up"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      # Nothing configured yet: say what is missing and stop without failing.
+      - name: Is deployment configured?
+        id: cfg
+        run: |
+          set -euo pipefail
+          if [ -z "${HOST:-}" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "DEPLOY_HOST is not set: nothing is deployed."
+            echo "Secrets expected: DEPLOY_HOST, SSH_DEPLOY_KEY, SSH_KNOWN_HOSTS"
+            echo "The site folder must exist on the server with its app.infos and .env."
+            exit 0
+          fi
+          case "$DOMAIN" in *.*) ;; *) echo "DEPLOY_DOMAIN must contain a dot: $DOMAIN" >&2; exit 1 ;; esac
+          echo "configured=true" >> "$GITHUB_OUTPUT"
+          echo "Target: $USER@$HOST:$SITES_DIR/$SITE_DIR  (domain $DOMAIN, proxy app $APP)"
+
+      # Through env:, not spliced into the script: a ${{ }} expression is
+      # pasted into the shell source, so a quote or $( ) in it would run.
+      - name: Prepare SSH
+        if: steps.cfg.outputs.configured == 'true'
+        env:
+          SSH_DEPLOY_KEY: ${{ secrets.SSH_DEPLOY_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          (umask 077 && printf '%s\n' "$SSH_DEPLOY_KEY" > ~/.ssh/id_ed25519)
+          # known_hosts rather than StrictHostKeyChecking=no.
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/id_ed25519 ~/.ssh/known_hosts
+
+      - name: The site exists on the server
+        if: steps.cfg.outputs.configured == 'true'
+        run: |
+          set -euo pipefail
+          ssh "$USER@$HOST" "test -f '$SITES_DIR/$SITE_DIR/app.infos' && test -f '$SITES_DIR/$SITE_DIR/.env'" \
+            || { echo "$SITES_DIR/$SITE_DIR must contain app.infos and .env" >&2; exit 1; }
+
+      # --delete-delay: what leaves the repository leaves the server. The
+      # exclusions protect what belongs to the server: secrets (.env, .env.*),
+      # app.infos, the proxy's files, the stub's sign-ins.
+      - name: Sync files
+        if: steps.cfg.outputs.configured == 'true'
+        run: |
+          set -euo pipefail
+          rsync -rlzv --delete-delay --delay-updates \
+            --exclude='.git/' \
+            --exclude='.github/' \
+            --exclude='.claude/' \
+            --exclude='node_modules/' \
+            --exclude='.env' \
+            --exclude='.env.*' \
+            --exclude='app.infos' \
+            --exclude='storage/' \
+            --exclude='restart.txt' \
+            --exclude='tmp/' \
+            --exclude='coverage/' \
+            --exclude='config.toml' \
+            --exclude='run/' \
+            --exclude='sites/' \
+            --exclude='stubs/shopify/tmp/' \
+            ./ "$USER@$HOST:$SITES_DIR/$SITE_DIR/"
+
+      # The app keeps nothing of its own in SoliDB (catalog and carts live in
+      # Shopify, sessions in SoliKV); migrations run anyway, in case one lands.
+      - name: Migrations
+        if: steps.cfg.outputs.configured == 'true'
+        run: ssh "$USER@$HOST" "set -e; cd '$SITES_DIR/$SITE_DIR' && soli db:migrate up"
+
+      - name: Switch traffic (blue-green)
+        if: steps.cfg.outputs.configured == 'true'
+        run: |
+          set -euo pipefail
+          ssh "$USER@$HOST" "$PIDS" > /tmp/pids-before
+          echo "pids before: $(tr '\n' ' ' < /tmp/pids-before)"
+          if ! ssh "$USER@$HOST" "soli-proxy deploy -c '$PROXY_CONF' '$APP' 2>&1"; then
+            echo "The switch failed:  ssh $USER@$HOST 'soli-proxy logs -c $PROXY_CONF $APP'" >&2
+            exit 1
+          fi
+
+      # A 200 from the old slot would prove nothing: wait for a NEW process.
+      - name: The new slot answers
+        if: steps.cfg.outputs.configured == 'true'
+        run: |
+          set -euo pipefail
+          before="$(cat /tmp/pids-before)"
+          for i in $(seq 1 30); do
+            sleep 3
+            now="$(ssh "$USER@$HOST" "$PIDS")"
+            fresh="$(comm -13 <(echo "$before" | sort) <(echo "$now" | sort) | tr -d ' ')"
+            if [ -n "$fresh" ]; then
+              code="$(ssh "$USER@$HOST" "$PROBE" 2>/dev/null | tail -1 || echo 000)"
+              echo "try $i: new process $fresh, /up -> $code"
+              [ "$code" = "200" ] && exit 0
+            else
+              echo "try $i: no new process yet"
+            fi
+          done
+          echo "No new slot answered 200 on /up within 90 s." >&2
+          exit 1
+
+      # After a switch the proxy may still balance over both ports while one
+      # process runs: `restart` brings both slots up.
+      - name: Bring both slots up
+        if: steps.cfg.outputs.configured == 'true'
+        run: ssh "$USER@$HOST" "soli-proxy restart -c '$PROXY_CONF' '$APP'"
+
+      - name: The site answers through the proxy
+        if: steps.cfg.outputs.configured == 'true'
+        run: |
+          set -euo pipefail
+          want=12
+          probe="for i in \$(seq 1 $want); do curl -sk -m 8 --resolve '$DOMAIN:443:127.0.0.1' -o /dev/null -w '%{http_code} ' 'https://$DOMAIN/up'; done"
+          for attempt in 1 2 3 4 5; do
+            sleep 4
+            codes="$(ssh "$USER@$HOST" "$probe" 2>/dev/null || true)"
+            ok="$(printf '%s' "$codes" | tr ' ' '\n' | grep -c '^200$' || true)"
+            echo "try $attempt: $codes(${ok:-0}/$want at 200)"
+            [ "${ok:-0}" -eq "$want" ] && exit 0
+          done
+          echo "The site did not answer $want/$want through the proxy." >&2
+          exit 1
