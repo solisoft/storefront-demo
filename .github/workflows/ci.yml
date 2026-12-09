@@ -198,11 +198,13 @@ jobs:
       # Nothing configured yet: say what is missing and stop without failing.
       - name: Is deployment configured?
         id: cfg
+        env:
+          HAS_KEY: ${{ secrets.SSH_DEPLOY_KEY != '' }}
         run: |
           set -euo pipefail
-          if [ -z "${HOST:-}" ]; then
+          if [ -z "${HOST:-}" ] || [ "$HAS_KEY" != "true" ]; then
             echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "DEPLOY_HOST is not set: nothing is deployed."
+            echo "DEPLOY_HOST or SSH_DEPLOY_KEY is not set: nothing is deployed."
             echo "Secrets expected: DEPLOY_HOST, SSH_DEPLOY_KEY, SSH_KNOWN_HOSTS"
             echo "The site folder must exist on the server with its app.infos and .env."
             exit 0
