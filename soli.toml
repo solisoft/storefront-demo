@@ -1,0 +1,12 @@
+[package]
+name = "storefront-demo"
+version = "0.1.0"
+main = "app.sl"
+# The soli this project is written for: at least this version, of this major.
+soli_version = "3.1.0"
+# soli_version = "=3.1.0"   # or pin exactly: soli fetches and runs this version here
+
+# `soli test --strict`: a run that checks nothing fails (no test ran, a test
+# without an assertion, `expect` without a matcher, an unexpected 500).
+[test]
+strict = true
