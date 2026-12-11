@@ -6,7 +6,7 @@ main = "app.sl"
 # on the server. 3.3.1 is the first release whose LiveView connect carries the
 # mount URL's query (lang #1318). Keep it equal to SOLI_VERSION in
 # .github/workflows/ci.yml.
-soli_version = "=3.3.1"
+soli_version = "=3.3.2"
 
 # `soli test --strict`: a run that checks nothing fails (no test ran, a test
 # without an assertion, `expect` without a matcher, an unexpected 500).
