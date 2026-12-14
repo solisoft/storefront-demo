@@ -50,6 +50,8 @@ Point liveness probes at `/_health` and readiness probes at `/_ready`. On `SIGTE
 
 ## Metrics (`/_metrics`)
 
+With metrics enabled, a compiled block component can write directly into the page buffer. Its duration contributes to `soli_template_render_duration_seconds` and includes nested components. It adds no separate `soli_vm_execution_seconds` sample when it shares the page VM. Development overlays, detailed view logs and tracing still use the instrumented renderer.
+
 Collection is opt-in: `SOLI_METRICS=1` (or `true`), a DogStatsD target or OTLP metrics export each turn it on. Until one is set, counters stay at zero, the hot path skips the per-operation clocks, and an app metric call is validated and dropped. `/_metrics` is always served.
 
 ```bash
@@ -69,7 +71,7 @@ Representative series (all Prometheus text format):
 | `soli_template_render_duration_seconds` | Views, layouts, partials |
 | `soli_middleware_duration_seconds` | Middleware totals, per request |
 | `soli_db_query_duration_seconds` | SoliDB / SolidB query time, per request |
-| `soli_vm_handler_demotions_total` | Actions, controller hooks and middleware that fell back from the VM to the tree-walker (cached per worker). `SOLI_ENGINE_LOG=1` prints one line per unique handler (for a script, it prints which engine runs it and why — see [Configuration](configuration.md#script-engine)); `SOLI_FAIL_ON_VM_DEMOTION=1` exits the process when the VM *refuses* a handler, so CI cannot ship a new refuse. Views are not counted: `SOLI_ENGINE_LOG=1` also names, once each, the templates the interpreter renders and why (see [Views](views.md#which-engine-renders-a-view)). The bytecode VM only runs outside `--dev`, so neither applies to `soli serve --dev` or `soli test`. |
+| `soli_vm_handler_demotions_total` | Actions, controller hooks and middleware that fell back from the VM to the tree-walking interpreter. Always 0 since 3.2, which removed that interpreter; kept so dashboards do not break. |
 | `soli_handler_panics_total` | Panics contained by the per-request `catch_unwind` (client got 500; worker stayed up) |
 | `soli_metrics_dropped_total` | App metric samples dropped: past a cardinality cap, or a full DogStatsD queue |
 
@@ -84,12 +86,7 @@ histogram_quantile(0.95,
 
 `soli_handler_panics_total` and `soli_vm_handler_demotions_total` are counted even when `SOLI_METRICS` is off — rare enough that the atomics are free, and most wanted when nobody thought to enable collection in advance.
 
-A handler that fails on the VM is re-run on the tree-walker, which answers the request, unless it wrote first: to the database, a job enqueued, a mail sent. The handler is demoted only when the VM was at fault:
-
-- the VM refused it;
-- the re-run answered where the VM failed (it succeeded, or raised a deliberate 404, 403, `halt` or `DomainError`), an engine divergence, also counted in `soli_vm_engine_divergences_total`, which should stay at zero.
-
-An error both engines raise, such as a `throw`, a nil read from a missing parameter or a `JSON.parse` of a bad body, is the app's own. The request answers 500 and the handler stays on the VM, so a bad request cannot move it to the slower engine. The worker remembers it: the next requests failing with the same error are answered from the VM without a re-run, so whatever the handler did before the error (an outbound HTTP call, a cache write) runs once per request, not twice. A new error of the same handler is re-run once again, for up to eight distinct errors per handler; past that, every error of the handler is answered from the VM without a re-run, so a handler that keeps failing with new messages (one that carries request data, say) cannot double its side effects either. A handler that fails after a write, an enqueue or a mail is not re-run, since it would happen twice. Its error is the answer, and it is demoted, since nothing can tell a VM gap from the app's error. A handler that ran out of the request's time budget ([`SOLI_HANDLER_TIMEOUT_SECS`](configuration.md)) is neither re-run nor demoted: the timeout is the answer.
+Actions, middleware, function handlers and `before_action` / `after_action` hooks run on the VM, the only engine: the app's files load as bytecode, and a hook compiles on its first request. When one fails, its error is the request's answer (a 500, or the 404, 403 or `halt` it raised); nothing is re-run, and nothing is counted. `soli_vm_handler_demotions_total` and `soli_vm_engine_divergences_total` stay at zero since 3.2, when the tree-walking interpreter they counted fallbacks to was removed; they are kept so dashboards do not break.
 
 ### App metrics
 
@@ -386,7 +383,7 @@ What you get:
 
 ## Overview (`/__soli/`)
 
-`/__soli/` is the page to open first: what needs dealing with most urgently across every operator page, and how the app is being used. It is the first item of the operator pages' top bar.
+`/__soli/` is the page to open first: what needs dealing with most urgently across every operator page, and how the app is being used. It is the first item of the operator pages' sidebar.
 
 **Health at a glance.** Six tiles, each a link: requests over the chosen range with the change against the range before it, the share of server errors (5xx), latency p95 (p50 underneath), open error groups (and how many are new this hour), jobs (dead in the last 24 h, how many are waiting and how long the oldest has), and slow-query shapes seen in the last 24 h (and how many are new).
 

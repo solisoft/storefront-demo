@@ -63,9 +63,6 @@ soli hello.sl one two
 # Or start it with #!/usr/bin/env soli, chmod +x it, and run it directly
 ./hello.sl one two
 
-# Run it on the tree-walking interpreter instead of the VM
-soli --tree hello.sl
-
 # Build one executable that runs it (--thin: a few KB, runs with the installed soli)
 soli build hello.sl
 
@@ -81,22 +78,17 @@ soli lint src/         # lint a directory
 soli lint app/main.sl  # lint a single file
 ```
 
-A script runs on the bytecode VM, the engine `soli serve` uses in production, unless it needs the
-tree-walking interpreter: it declares a model with its DSL (`validates`, `before_save`,
-`state_machine`, …), or it reads a builtin with no parameter without parentheses
-(`x = session_id`), which the interpreter calls and the VM would not. A bare `clock` runs on the
-VM. That is decided before the first line runs. `--tree` forces the interpreter, `--vm` the VM, and
-`SOLI_ENGINE_LOG=1` prints which one runs and why (see
-[Configuration](configuration.md#script-engine)). `soli test`, the REPL and `soli serve --dev` use
-the interpreter.
+A script runs on the bytecode VM, the engine `soli serve` uses in production; so do `soli test`, the
+REPL and `soli serve --dev`. A script the VM cannot compile stops with the compile error before its
+first line runs. The tree-walking interpreter was removed in 3.2: `--tree` is still accepted, says
+so and runs on the VM (see [Configuration](configuration.md#script-engine)).
 
-Errors read the same on both engines, at the same `line:column`, and a function's declared return
-type is checked on both, methods and lambdas included (`function 'f' expected to return Int, got
-null`; `soli serve` in production runs apps without that check, as it always has). One difference you may meet: on the
-VM, a variable first assigned inside an `if` or a `while` body can be read after it — `nil` inside
-a function when the branch did not run — where the interpreter raises *Undefined variable*. The
-type checker refuses that read either way, so it only shows under `--no-type-check`; `soli serve`
-has always behaved like the VM here.
+A function's declared return type is checked, methods and lambdas included (`function 'f' expected
+to return Int, got null`; `soli serve` in production runs apps without that check, as it always
+has). An Int returned where a `Float` is declared is that number as a Float, checked or not:
+`def total -> Float` ending on `[].sum` returns `0.0`. A variable first assigned inside an `if` or a `while` body can be read after it — `nil` inside
+a function when the branch did not run. The type checker refuses that read, so it only shows under
+`--no-type-check`.
 
 ---
 
@@ -116,6 +108,8 @@ nothing = null;           # Null
 ```
 
 ### Type Annotations
+
+In a component method under `app/components`, `soli check` resolves functions from `app/helpers` and checks their arguments. Controllers do not inherit those helpers. In a row such as `["Label", charts["data"]]`, a dynamic second value keeps the element type dynamic. A first string alone cannot establish that every column is text.
 
 You can explicitly specify types for better documentation and type safety.
 
@@ -144,6 +138,8 @@ large = 9_000_000;  # Underscores for readability
 # methods do too: abs, succ/pred, pow, lcm, gcd and divmod.
 
 # Float - 64-bit floating-point
+# Comparing an Int with a Float preserves every integer bit.
+print(9007199254740993 > 9007199254740992.0)  # true
 pi = 3.14159;
 small = 0.001;
 # No exponent literal: `2.5e10` does not parse. Use "2.5e10".to_f
@@ -152,6 +148,10 @@ small = 0.001;
 # one decimal place (100.00D, not 100D)
 price = 19.99D
 rate = 0.0675D
+# Decimal and Int order exactly, even beyond the precision of a Float.
+print(9007199254740993.00D > 9007199254740992)  # true
+# Ordering uses the exact binary value of a Float, even in sort, min and max.
+print(0.1D < 0.1)  # true, the binary Float is slightly larger
 # Past Decimal's range (about 7.9e28) a literal raises "Invalid decimal
 # literal"; digits past the 28th decimal place are rounded.
 
@@ -298,6 +298,20 @@ first(["a", "b"])              # "a"
 let names: Box<String> = Box.new("Ada")
 let counts: Hash<String, Int> = {"a": 1}   # also Array<Int> for Int[]
 ```
+
+An explicitly typed array keeps its element contract through local aliases. The checker also checks keys and values when writing through an alias of a typed hash. An unannotated literal can still hold mixed values. In a typed array of arrays or hashes, an element passed to a for loop or to an inline each, each_with_index, map, filter or select block still references the original collection. Its writes must respect the declared types. Explicit Any parameters remain dynamic.
+
+A constant with a collection type or a constant alias of a typed collection keeps the same constraints. Saving push, concat, insert or unshift in a local variable preserves the checks on its arguments and on writes to its result.
+
+Array push returns the receiver. The same applies to a saved method and to a safe call when the receiver exists. A safe call on nil returns nil without evaluating its argument.
+
+```soli
+let items: Array<Int> = [1]
+add = items.push
+add(2)
+items&.push(3)  # [1, 2, 3]
+```
+
 
 Type parameters are erased at run time: both engines run a generic class as
 any other, and `-> T` admits any value. `soli check` binds them — from a
@@ -453,12 +467,13 @@ b = 3;
 print(a + b);   # 13  (addition)
 print(a - b);   # 7   (subtraction)
 print(a * b);   # 30  (multiplication)
-print(a / b);   # 3.3333333333333335  (division - always float!)
+print(a / b);   # 3   (Int / Int is integer division, toward zero)
 print(a % b);   # 1   (modulo)
 
-# Integer division requires special handling
-int_result = int(a / b);  # 3
-remainder = a % b;        # 1
+# A Float on either side gives a Float
+print(a / 3.0);          # 3.3333333333333335
+print(a.to_f / b);       # 3.3333333333333335
+print(-7 / 2);           # -3  (toward zero, not -4 as in Ruby)
 
 # Compound assignment
 counter = 0;
@@ -619,8 +634,12 @@ camel_upper = "hello_world".camelize(true);  # "HelloWorld" (PascalCase)
 slug = "Café & Restaurant".slugify;    # "cafe-restaurant" (lowercases, folds accents, hyphenates)
 entities = "été·".html_entities();     # "&#233;t&#233;&#183;" (non-ASCII -> numeric HTML entities, ASCII untouched)
 
+# gsub and replace_all take an optional non-negative Int limit.
+"aaa".gsub("a", "b", 2) # "bba"
+
 # Truncation counts characters, suffix included (default "..."), and never cuts
 # a character in half
+"abcdef".truncate(2)              # ".." (the suffix also fits the limit)
 "hello world".truncate(8)         # "hello..."
 "hello world".truncate(8, "~")    # "hello w~"
 "héllo wörld".truncate(8)         # "héllo..."
@@ -689,7 +708,8 @@ price = "#{Price.new(5)}"                # "5 €", from Price#to_s
 ```soli
 # Int to Float in mixed arithmetic
 let result = 5 + 3.0;      # result is Float: 8.0
-let price = 10 / 3;        # 3.3333333333333335 (float division)
+let ratio = 10 / 3;        # 3: Int / Int stays an Int
+let price = 10 / 3.0;      # 3.3333333333333335 (a Float operand)
 
 # Explicit conversion
 let str_num = "42";
@@ -818,9 +838,55 @@ return cached unless cached.nil?
 
 Optional `then` works the same as on `if`: `unless ready then wait() end`.
 
+### Case / When
+
+`case` tests one value against the values of each `when`, in order, and runs the first `when` that matches. A `when` can list several values; `then` puts a short body on the `when`'s line. With no match, the `else` runs, or nothing does.
+
+```soli
+label = case status
+when "draft", "review" then "pending"
+when "published"
+  "live"
+else
+  "other"
+end
+```
+
+What "matches" depends on the value written after `when`:
+
+- a range contains the subject: `when 1..5` (with 5), `when 0...10` (without 10);
+- a class is the subject's class or one of its ancestors: `when Animal` matches a `Dog`; `when Int`, `when String`, `when Float`, `when Array`, `when Hash` test a built-in type;
+- any other value equals it (`==`): `when nil`, `when [1, 2]`, `when "a"`.
+
+```soli
+def describe(value)
+  case value
+  when 0 then "zero"
+  when 1..9 then "a digit"
+  when Int, Float then "a number"
+  when String then "text"
+  else "something else"
+  end
+end
+```
+
+Without a subject, each `when` holds conditions and the first true one runs, a tidier `if … elsif … end`:
+
+```soli
+case
+when n < 0 then "negative"
+when n == 0 then "zero"
+else "positive"
+end
+```
+
+The subject is evaluated once; a `when`'s values only until one matches. Like `if`, a `case` is worth the last expression of the branch that ran (`nil` when none did): assign it, or end a method with it. A `return`, `next` or `break` in a `when` acts on the method or loop around the `case`.
+
+To take a value apart (an array's elements, a hash's keys) or bind names while matching, use `match` (below).
+
 ### The `then` Keyword
 
-The `then` keyword is an **optional** separator between the condition and the body of `if`, `elsif`, and `unless` statements. It improves readability, especially for single-line conditionals.
+The `then` keyword is an **optional** separator between the condition and the body of `if`, `elsif`, `unless` and `when`. It improves readability, especially for single-line conditionals.
 
 ```soli
 # Multi-line with then
@@ -896,6 +962,8 @@ the method. To return from a loop, write `for`: `soli lint` reports
 `return value` in the block of `each` or `times` (`smell/return-in-block`).
 
 ### For Loops
+
+The loop evaluates the iterable before binding the element and its zero-based index. Each iteration has its own pair of variables. A closure or deferred action keeps that pair. Assigning to the index changes only the current iteration.
 
 ```soli
 # Iterate over array
@@ -1088,9 +1156,43 @@ end
 
 ## Error Handling
 
+### Deferred cleanup
+
+For native file batches use `with_tempdir() do |dir| … end`. The block receives a private directory under the filesystem jail when active, or in system temporary storage otherwise. Finish rendering and return the output bytes inside the block. The directory and its contents disappear before the result reaches the caller. A cleanup failure raises on success. If the block already threw, the original error survives and cleanup failure goes to stderr. A crash or forced process termination can still leave files.
+
+For a batch of temporary files, declare `paths = []` and register one `defer do … end` in the rendering function before calling `files.each`. Record each private path before writing. A defer inside the lambda runs as that invocation ends, too early for the renderer. In the outer cleanup loop catch and report each deletion error separately so later paths are tried and the original read error survives. An uncaught cleanup error replaces it. A process crash requires separate recovery.
+
+Write `defer file.close` immediately after acquiring a resource. Soli registers the action when execution reaches that statement. It evaluates the whole call, including its arguments, at function exit. Captured variables can change in the meantime.
+
+```soli
+def prepare(events)
+  defer events.push("first")
+  defer do
+    events.push("second")
+    events.push("third")
+  end
+  events.push("body")
+  42
+end
+
+events = []
+print(prepare(events))  # 42
+print(events)           # ["body", "second", "third", "first"]
+```
+
+Each function, method, constructor or lambda has its own stack of actions. A loop registers one action each time it reaches `defer`. All wait for the enclosing function to exit. Use `try … finally` inside the loop for cleanup after each iteration.
+
+Soli evaluates the return value first, then runs the actions in reverse registration order. Their results are discarded. If an action raises, the remaining actions still run. The last error raised during cleanup replaces any earlier error or pending return.
+
 ### Try / Catch / Finally
 
 Soli provides `try`/`catch`/`finally` for exception handling, using `end`-delimited blocks (just like `if`, `while`, and `for`). Ruby-style aliases are supported: `begin` for `try`, `rescue` for `catch`, and `ensure` for `finally`. The aliases are interchangeable with the canonical keywords; `soli fmt` normalizes them to `try`/`catch`/`finally`.
+
+On return from a `try` or `catch`, its `finally` runs once. If cleanup throws, the exception supersedes the pending return and goes to the nearest enclosing handler. The same block cannot catch its own cleanup error.
+
+The return expression is evaluated before cleanup. A loop inside `finally` still binds each element of its own collection, including when the last expression of the try block returns implicitly.
+
+Inside `finally`, `break` and `next` target the loop enclosing the entire `try`. They override a pending return. Loop variables and catch parameters declared inside the protected block cannot shadow a variable used by cleanup.
 
 ```soli
 # Basic try/catch
@@ -2124,8 +2226,12 @@ orders = [
   { "sku": "c", "cents": 350,  "status": "paid" }
 ]
 
-# sum_by - total a numeric field. Ints stay integral (money as cents);
-# promotes to Float only once a float is seen. Missing fields are skipped.
+# sum_by skips missing and non-numeric fields. Ints stay integral.
+# A Decimal makes the total exact unless a Float is present.
+# sum and sum_by add in order. A Decimal promotes the running total.
+# Overflow before promotion raises, just as it does with +.
+print([1.0D, 9223372036854775807, 1].sum)  # 9223372036854775809.00
+print([{"price": 1.25D}, {"price": 2.75D}].sum_by("price"))  # 4.00
 print(orders.sum_by("cents"));        # 2500
 print(orders.sum_by("nope"));         # 0
 
@@ -2142,7 +2248,11 @@ print(orders.count_by("status"));     # {"paid": 2, "open": 1}
 # tally - occurrence counts for a flat array (count_by's plain-value sibling)
 print([1, 2, 2, 3].tally());          # {1: 1, 2: 2, 3: 1}
 
-# avg / avg_by - mean, always a Float. An average is a ratio, so integer
+# avg and avg_by include Int, Decimal and Float values.
+# Finite values are summed exactly. Only the final mean rounds to Float.
+print([9007199254740993.00D, -9007199254740992.00D].avg)  # 0.5
+print([1.25D, 2.75D].avg)  # 2.0
+# A mean is a Float. An average is a ratio, so integer
 # division would report [2, 3].avg() as 2. Nothing to average is null, never a
 # misleading 0.
 print([2, 3].avg());                  # 2.5
@@ -2317,6 +2427,15 @@ print(person);  # {name: Alice, age: 31, city: Paris, country: France}
 deleted = delete(person, "city");
 print(deleted);  # Paris
 print(person);   # {name: Alice, age: 31, country: France}
+```
+
+Float keys keep their fractional values in hashes and in `group_by`, `index_by`,
+`count_by`, `uniq_by` and `tally`. An exactly equal Int and Float share a key,
+so `1` and `1.0` group together. NaN cannot be used as a hash key.
+
+```soli
+counts = [1.1, 2.2, 1.1].tally()
+print(counts[1.1])  # 2
 ```
 
 Dot notation reads a key too: `person.name` is `person["name"]`, and a missing key is `nil`. A key named like a hash method is still the key, so `{"size": 2048}.size` is `2048`. The method answers only when the hash has no such key: `{"a": 1}.size` is `1`. Parentheses always call the method:
@@ -3110,15 +3229,54 @@ return may be narrower), and requires no more arguments than the parent. A
 type error naming `A#area`. Unannotated types match anything; a builtin or
 framework parent (`Model#save`) and a private one are not judged.
 
-**At run time**, `is_a?` takes an interface name as well as a class name, and a
-class answers `implements?`:
+**At run time** an interface is a value: it prints as `<interface Repository>`,
+cannot be instantiated, and `is_a?` and `implements?` take it (or its name, as a
+string). A return type that names an interface admits an instance of any class
+that implements it.
 
 ```soli
 repo = CachedRepository.new
-repo.is_a?("Repository")                    # true — through MemoryRepository
-CachedRepository.implements?("Repository")  # true
+repo.is_a?(Repository)                      # true — through MemoryRepository
+CachedRepository.implements?(Repository)    # true
 MemoryRepository.implements?("Notifier")    # false
+Repository.new                              # raises: cannot instantiate interface Repository
 ```
+
+**Interfaces in a module.** A module that is a bounded context declares its
+ports next to its classes. Inside the module (and in its other files) the
+interface is named bare; outside it, in full. Annotations take the full name too
+(`-> Billing::Invoice`, `gateway: Billing::PaymentGateway?`).
+
+```soli
+# app/services/billing/payment_gateway.sl
+module Billing
+  interface PaymentGateway
+    def charge(cents: Int) -> String
+  end
+end
+
+# app/services/billing/fake_gateway.sl
+module Billing
+  class FakeGateway implements PaymentGateway
+    def charge(cents: Int) -> String
+      "pay_#{cents}"
+    end
+  end
+end
+
+# elsewhere
+class StripeGateway implements Billing::PaymentGateway
+  def charge(cents: Int) -> String
+    "ch_#{cents}"
+  end
+end
+
+Billing::FakeGateway.implements?(Billing::PaymentGateway)   # true
+```
+
+A bare name inside a module means the module's interface when it declares one of
+that name, else the same name one module out, up to the top level. The boot check
+below reads it the same way.
 
 **When the contract is checked.** `soli run`, `soli check` and `soli test` type-check
 the class against the interface: a missing method, or one whose signature
@@ -3387,8 +3545,9 @@ print(MathUtils.calculation_count);  # 3
 
 #### Class constants
 
-A `const` in a class body is a constant of the class. Its methods read it by its
-bare name, and outside the class it reads as `Klass.NAME` or `Klass::NAME`:
+A `const` in a class body is a constant of the class. Its methods, and the calls
+of its body (`validates("kind", {"inclusion": KINDS})`), read it by its bare
+name; outside the class it reads as `Klass.NAME` or `Klass::NAME`:
 
 ```soli
 class Upload
@@ -4829,6 +4988,8 @@ does not switch for them.
 > chose*. Soli therefore always prints the version and the manifest before
 > fetching, and never fetches for `--version` or `--help`.
 
+If `soli.lock` cannot be read or parsed, `soli install`, `soli add`, `soli remove` and `soli update NAME` stop. Restore the lock file from version control before retrying. A missing lock file is allowed. The two files are saved separately, so check both if a later installation or save fails.
+
 #### Lockfile integrity
 
 `soli install`, `soli add` and `soli update` record, in `soli.lock`, a
@@ -4986,6 +5147,9 @@ print(7.odd?);         # true
 print(3.7.floor);      # 3
 print(3.2.ceil);       # 4
 print(3.5.round);      # 4
+# Large precisions preserve tiny Floats. Decimal range checks keep all digits.
+print(0.000000000000000000000000000001.round(32)) # unchanged
+print(9007199254740993.00D.between?(0, 9007199254740992)) # false
 print(38.995.round(2)); # 39.0 — rounds the decimal value, not the binary float
 print(5.round);        # 5 — an Int answers round/floor/ceil/truncate as itself
 print(1250.round(-2)); # 1300 — negative digits round to tens, hundreds…
@@ -5399,7 +5563,7 @@ app/main.sl:30:9 - [smell/unreachable-code] unreachable code after return statem
 | `idiom/prefer-includes` | Replace a chain of 3+ same-value `==`/`!=` comparisons with `.includes?` |
 | `idiom/prefer-to-s` | Prefer `.to_s` over `?? ""` — it renders nil as the empty string, and gives the expression one type instead of two |
 | `idiom/manual-find-guard` | Drop the nil-check after `Model.find` — it raises on a miss (handled as a 404); use `find_by`/`first_by` for "or nil" |
-| `idiom/redundant-template-escape` | `<%= h(x) %>` / `<%= attr(x) %>` / `<%= html_escape(x) %>` in a `.slv` — `<%= %>` already HTML-escapes, so this escapes twice and renders literal `&#x27;`/`&amp;`. Write the expression bare, or use `<%- %>` for pre-escaped HTML |
+| `idiom/redundant-template-escape` | `<%= h(x) %>` / `<%= html_escape(x) %>` in a `.slv` — `<%= %>` already HTML-escapes, so this escapes twice and renders literal `&#x27;`/`&amp;`. Write the expression bare, or use `<%- %>` for pre-escaped HTML |
 | `security/unfiltered-mass-assignment` | `Model.create(params)` / `.update` / `.create_many` in `app/controllers/` or `app/services/` with the raw request hash. Whitelist with `permit(params, { "field": true })` or `this._permit_params(params)` |
 | `component/props` | A component's `props(...)` declaration must use string-literal names with no duplicates |
 | `docs/openapi` | A controller action's OpenAPI doc comments: unknown tag, `@response` without a status, `@param` without a name, JSON that does not parse |

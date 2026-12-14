@@ -27,6 +27,12 @@ Not compared: Soli vs Rails on the same score. Rails’ [Agents on Rails](https:
 uses Writebook and a different grader. Different corpus, different
 language.
 
+## Application maintenance pilot
+
+The application maintenance pilot in `evals/business` is separate from the twelve historical tasks. Run `python3 -B evals/business/test_pilot.py` with Soli and Poppler’s `pdfdetach` on PATH. The twelve public controls cover file cleanup, commit reconciliation, imports, permissions, refusal state, type contracts and compatibility. Use grade.py --self-test in the same folder to check valid, empty and comment-only submissions. Execute only trusted files in an isolated environment. Each reference has a faulty variant with a specific observable failure. The scorer example uses synthetic data. These controls supply no agent scores to the public table.
+
+The [interactive pilot report](https://soli.solisoft.net/ai/pilot) compares Claude Code, Codex, Gemini Neon via agy and Grok on three synthetic tasks with and without a Soli MCP tool. Choose an exercise and two submissions to inspect the code, expected and actual output, and tool responses. The first series retained scores only. The second captured 21 functions from 24 attempts. The third compares Opus 5.5 and GPT-6.3 Astra on four exercises, including PDF cleanup. The default view combines these results with the earlier Neon and Grok submissions and six additional PDF attempts and a separately labelled Grok retry. Each card identifies its source. Explicit defer follow-ups are excluded from the scores.
+
 ## Corpus (Stage 1)
 
 Twelve one-capability tasks on a tiny MVC fixture (`evals/app`), not the
@@ -58,12 +64,8 @@ For each run:
 
 1. Copy `evals/app` to a fresh worktree.
 2. Apply the prompt with one of the frozen CLIs (`claude -p`, `opencode run`, `grok --prompt-file`). Hidden tests are not in the tree yet.
-3. Copy `evals/tasks/<slug>/hidden/` into that tree.
-4. Run `soli lint` and `soli test hidden`.
-5. Scan the diff for the identifiers in `expect.md`.
-
-Pass = lint green **and** hidden tests green. Failures and refusals are
-fails.
+3. The grader runs lint and strict hidden tests in a temporary copy with a fresh local SoliDB. The column task also uses SQLite. The validation task posts missing, empty and valid email addresses, checks the response and counts stored orders. For `test-spec` the submitted spec must pass on the reference app and detect a mutation of `1 + 1`. Syntax requirements are checked separately. The grader checks that the email error appears with the field name. It probes the `unless` block inside `index` with a temporary response and checks that `ask` calls `llm_stream` on its SSE output without contacting a model. Infrastructure failures stop the run and API recall is informational.
+4. Run `python3 -B scripts/evals/test_grading.py` to replay offline reference and negative controls.
 
 **3 runs per model.** Published:
 
@@ -97,4 +99,4 @@ committed. Until `models` is non-empty, `/ai` shows an empty state —
 never placeholder scores. Token/cost stay `null` when a CLI does not
 report them (do not fill them from a guessed price table).
 
-Harness id: `soli-evals/0.2`.
+Harness id: `soli-evals/0.4`.

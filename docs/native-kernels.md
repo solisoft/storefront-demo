@@ -2,8 +2,7 @@
 
 When a script loads, Soli compiles some of its functions to machine code: top-level functions typed
 `Int`, `Float` or `Bool` end to end, whose bodies only do arithmetic, comparisons, branches, loops
-and calls to other such functions. Everything else runs exactly as before, on the tree-walker or
-the bytecode VM. Nothing has to be turned on, and the results are the same either way — including
+and calls to other such functions. Everything else runs exactly as before, on the bytecode VM. Nothing has to be turned on, and the results are the same either way — including
 the errors.
 
 ```soli
@@ -17,9 +16,7 @@ print(fib(32))   # 2178309
 ```
 
 `fib` above is compiled with [Cranelift](https://cranelift.dev) before the first line runs. It
-takes about a millisecond for a script's functions (0.4–1.2 ms measured), on both engines (`soli script.sl`,
-which runs on the bytecode VM unless the script needs the tree-walker, `soli --tree script.sl` and
-`soli --vm script.sl`).
+takes about a millisecond for a script's functions (0.4–1.2 ms measured), (`soli script.sl` and `soli --vm script.sl`).
 
 ## What it changes
 
@@ -274,8 +271,7 @@ catches.
 
 ## Where it applies
 
-Kernels are compiled for scripts, on whichever engine runs them: `soli script.sl`,
-`soli --tree script.sl`, `soli --vm script.sl`, `soli -e "…"`, and
+Kernels are compiled for scripts: `soli script.sl`, `soli --vm script.sl`, `soli -e "…"`, and
 executables built with `soli build script.sl` (see [Deployment](deploy.md#script-executables)), which
 compile them when they start, on the machine they run on.
 

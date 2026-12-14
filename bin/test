@@ -33,4 +33,8 @@ for _ in $(seq 1 50); do
   sleep 0.1
 done
 
-"$soli" test "$@"
+# --strict: a run that checks nothing fails (no test ran, a test without an
+# assertion, `expect` without a matcher, an unexpected 500). It is not in
+# soli.toml's [test]: an older soli could not read the manifest and would
+# ignore its pin.
+"$soli" test --strict "$@"

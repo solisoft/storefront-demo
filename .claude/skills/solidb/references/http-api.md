@@ -129,6 +129,13 @@ admin. `POST …/document/_jobs`, by caller:
 | `POST /_api/database` | `{"name":"shop"}` | `{"name":"shop","status":"created"}` |
 | `GET /_api/databases` | | `{"databases":["_system","shop"]}` |
 | `DELETE /_api/database/{name}` | | `204` |
+| `PUT /_api/database/{name}/rename` | `{"name":"store"}` | `{"name":"store","previous_name":"shop","status":"renamed"}`; global admin only. Taken name → `409`, unknown database → `404`, `_system` / a sharded collection → `400` (since 3.6.0) |
+
+A rename moves only the catalog: collections, indexes and documents answer
+under the new name at once, and roles, role assignments and API keys scoped to
+the database follow it. A JWT already issued with a database scope keeps the
+old name, and scripts or view queries that name the database are
+not rewritten.
 
 ## Collections
 
@@ -138,6 +145,7 @@ admin. `POST …/document/_jobs`, by caller:
 | `GET /_api/database/{db}/collection` | | `{"collections":[{"name","count","type","stats":{…},"versioning","autoIndex"}]}` |
 | `GET /_api/database/{db}/collection/{name}/count` | | `{"count":3}` |
 | `GET /_api/database/{db}/collection/{name}/stats` | | `{"document_count", "disk_usage":{…}, "sharding":{…}, "cluster":{…}, …}` |
+| `PUT /_api/database/{db}/collection/{name}/properties` | `{"numShards":2}` | Verified post-3.7.0, enabling shards on a populated local collection returns 409. Copy into a new sharded collection instead. |
 | `PUT /_api/database/{db}/collection/{name}/truncate` | | `{"collection","database","deleted":1,"status":"truncated"}` |
 | `DELETE /_api/database/{db}/collection/{name}` | | `204` |
 
@@ -205,7 +213,8 @@ SDBQL `FOR d IN @docs INSERT d INTO coll` for bulk inserts.
 ```
 
 `bindVars` (alias `bind_vars`), `batchSize` (alias `batch_size`, default
-1000) and `cache` (default `true`) are optional.
+1000, capped at 10000) and `cache` (default `true`) are optional.
+Zero batch size returns HTTP 400 (verified post-3.7.0).
 
 ```json
 {"result":[1,2],"count":5,"has_more":true,"id":"01a16832-…","cached":false,
@@ -215,6 +224,14 @@ SDBQL `FOR d IN @docs INSERT d INTO coll` for bulk inserts.
 - Next batch: `PUT /_api/cursor/{id}` → `{"result":[3,4],"count":2,"has_more":true,"id":…}`;
   after the last batch the cursor is gone (`404 "Cursor not found or expired"`).
 - Drop early: `DELETE /_api/cursor/{id}` → `204`.
+- **Autopilot index advisor** (verified on 3.7.0):
+  `GET /_api/database/{db}/query/advisor` (Read) groups the latest 200
+  HTTP slow-log entries by missing persistent index, in decreasing total time.
+  Example observed on a throwaway database after two logged reads:
+  `{"result":[{"collection":"orders","example":"FOR d IN orders FILTER d.tenant == @t SORT d.created DESC LIMIT 25 RETURN d","executions":2,"fields":["tenant","created"],"reason":"sort_limit","total_ms":400.0}],"sample_size":2}`.
+  The endpoint never replays the query or creates the index. Check Explain
+  with representative values before creating it. With that index in place
+  the response was `{"result":[],"sample_size":2}`.
 - **Running queries** (from 3.4.0, card #1228):
   `GET /_api/database/{db}/query/current` (Read) →
   `{"result":[{"id":"1","query":"FOR i IN …","user":"admin","via":"http","mutates":false,"started":"2026-12-04T01:01:55…Z","runTime":0.99,"killed":false}]}`
@@ -226,9 +243,9 @@ SDBQL `FOR d IN @docs INSERT d INTO coll` for bulk inserts.
   non-numeric one → `400`, a write → `409` (a write runs to its end). A read
   also stops when its HTTP client or driver connection goes away, and its
   sub-queries on other shard nodes with it.
-- **Cache:** a second identical query answers from the query cache with
-  `"cached": true`, **all rows, no `id`, `batchSize` ignored**. Pass
-  `"cache": false` when paging.
+- Verified post-3.7.0, cache hits and transactional queries honor
+  `batchSize`. Repeating `FOR i IN 1..1201 RETURN i` with a batch size of
+  two returns the first two rows and a fresh continuation ID on both calls.
 - A database that does not exist is not an error for a query that touches no
   collection (`RETURN 1` works on `/_api/database/nodb/cursor`).
 
@@ -239,6 +256,57 @@ own mistake; 3.3.0 and earlier answer these 500), `404 CollectionNotFound`,
 now the server failing (`InternalError`), and an LLM provider failing behind
 `NL`/embeddings answers 503. From 3.4.0 (observed on a build of main,
 2026-12-03, card #1225).
+
+### Collection settings and offline pulls (verified post-3.7.0)
+
+- Creating a collection with `autoIndex: false` persists the explicit opt-out.
+  The list response exposes `autoIndexOverride` for explicit choices.
+  Invalid schemas and unknown validation modes return 400 before creation.
+- Apply a pull locally, then send its `server_vector` as `applied_vector`
+  to `POST /_api/sync/ack` with the session ID. Retrying with the previous
+  client vector before acknowledgement replays the pending page.
+- Logical dumps preserve graph definitions, index sparsity, the versioning
+  flag, explicit auto-index preferences and columnar retention.
+
+### Materialized views (verified on main after 3.7.0)
+
+- A defining query with bind variables returns 400. A direct document
+  write to the result collection returns 409. Change the source rows
+  and run `REFRESH MATERIALIZED VIEW recent` instead.
+
+- After `CREATE MATERIALIZED VIEW recent AS FOR o IN orders RETURN o`,
+  `FOR v IN _views RETURN v.query_text` returned `["FOR o IN orders RETURN o"]`.
+  Older views may lack this display field. Refresh uses the stored query tree.
+- `DELETE /_api/database/{db}/materialized-view/recent` (Admin) removes the
+  stored results and the definition (204). The same metadata query then
+  returned `[]`. Direct document writes to `_views` remain forbidden.
+
+- Post-3.7.0, refresh replaces results atomically on the local node.
+  Refresh and deletion require a matching backing identity. Logical database
+  dumps carry view definitions for recreation after the source collections.
+  A failed replacement with `solidb-restore --drop` exits nonzero.
+
+### Index diagnostics (verified post-3.7.0)
+
+As admin, `GET /_api/database/{db}/query/advisor?include_history=true`
+also reports `unused_indexes`, `regressions` and `autopilot`.
+To compare a hypothetical persistent index with the current plan, send
+this body to `POST /_api/database/{db}/explain`:
+
+```json
+{"query":"FOR o IN orders FILTER o.created == 5 RETURN o.created","virtualIndex":{"collection":"orders","fields":["created"]}}
+```
+
+Verified post-3.7.0, include representative `bindVars` for every parameter
+in the preview query. A missing value returns HTTP 400.
+
+Look for `__virtual` in `virtual_plan.collections[].index_used`. Both plans
+are estimates. This request neither runs the query nor builds an index.
+Background creation is a separate opt-in on a standalone server. Set
+`SOLIDB_AUTOPILOT_DATABASE` and a positive `SOLIDB_AUTOPILOT_BYTES`
+(logical build budget, excluding WAL and compaction). Five qualifying
+slow uncached admin reads can trigger a build. Five further reads measure
+median gain and index use. Unconfirmed indexes remain for manual review.
 
 ### Explain
 
@@ -713,6 +781,16 @@ The HTTP and SDBQL answers below were seen on a live server; `set_null`,
   suite) every committed write fires once whatever its path; a rollback and
   a replicated write fire nothing; a trigger script's own writes fire one
   level deeper (`params.depth`), stopping after 8.
+- Who may manage triggers: through 3.4.0 creating, changing, deleting and
+  toggling a trigger over HTTP needed only Write, while the queue runs its
+  script as `_system` with the admin role. An `editor@db` could create
+  `{"script_path":"…"}` on an installed script and get `200` (observed
+  2026-12-06 on a build after 3.4.0). From the build after 3.4.0 that
+  fixes card #1286 (checked by tests): `POST/PUT/DELETE …/triggers[/{id}]`
+  and `POST …/triggers/{id}/toggle` need Admin on the database (`403
+  "…insufficient permissions for Admin on db"` for an editor); listing and
+  reading stay Read. The driver's trigger commands were already Admin,
+  except `ToggleTrigger`, which is now Admin too.
 - Import timestamps: an import stamps `_created_at` / `_updated_at` with
   the time of the import, whatever the documents carry — so through 3.3.0
   a `solidb-restore` gave every document the restore's time. From 3.4.0
@@ -817,9 +895,18 @@ or earlier: the routes answer 404.
 | `POST …/transaction/{tx_id}/document/{coll}` | document | staged doc |
 | `GET` / `PUT` / `DELETE …/transaction/{tx_id}/document/{coll}/{key}` | | sees the transaction's own writes |
 | `POST …/transaction/{tx_id}/query` | `{"query", "bind_vars"}` (`bindVars` too after 2.9.0) | `{"message":"1 operation(s) staged in transaction. Commit to apply changes.","mutationCount":1,"result":[…]}`; a read-only query: `{"result":[…]}` |
-| `POST …/transaction/{tx_id}/commit` | | `{"id","status":"committed"}` |
+| `POST …/transaction/{tx_id}/commit` | | `{"id","status":"committed","commitOutcome":"confirmed","localCommitted":true}` |
 | `POST …/transaction/{tx_id}/rollback` | | `{"id","status":"aborted"}` |
 
+- Verified post-3.7.0 on shared keyspaces, dropping and recreating a
+  collection after staging an insert makes commit return HTTP 409. The
+  replacement stays empty. Check its identity before retrying.
+- Verified post-3.7.0, `POST …/sql` honors `X-Transaction-ID`. A rollback
+  discards a pending SQL insert. A document GET with the same header can
+  read a pending document. A malformed ID returns HTTP 400.
+- Verified post-3.7.0, `POST …/cursor` with `X-Transaction-ID` stages
+  UPSERT and sees staged rows. A concurrent change to a serializable
+  read returns 409 at commit, as on the dedicated transaction route.
 - `{tx_id}` is the full `"tx:…"` string from `begin`.
 - Writes are invisible outside the transaction until commit (a plain `GET`
   answers `404`), and discarded on rollback.
@@ -839,11 +926,20 @@ or earlier: the routes answer 404.
   collection the transaction wrote to is scanned, not read by index, until
   the commit. `FULLTEXT`, vector/geo searches, graph traversals and `AS OF`
   still read committed data.
+- Tested on 3.8 development after 3.7.0. Begin accepts isolationLevel,
+  isolation_level or isolation. Send only one. Omit for read_committed.
+  Invalid or unknown options fail. On commit, rejected means this attempt
+  was refused. Treat unknown, a lost reply and an unclassified error as
+  uncertain. A majority timeout (504) can follow local commit. Reconcile
+  a stable operation key on the elected writer before any replay.
+  Record the build with `solidb --version`.
 - **Isolation levels** (`isolationLevel`: `read_committed` default,
   `repeatable_read`, `serializable`, `read_uncommitted`). Through 2.9.3 the
   level only decides whether the commit is fsynced. After 2.9.3,
   `repeatable_read` and `serializable` (alike) record what the transaction's
-  queries read and check it at commit: a document read by key must still be
+  queries read and check it at commit. Verified post-3.7.0, this includes
+  document GETs with the transaction ID in the path or header, even when
+  the key is missing. A document read by key must still be
   at that revision (or still absent); a collection read by scan or index
   must not have been written at all since. Otherwise commit → `409`
   `TransactionConflict` ("Read conflict: …"), nothing written: roll back and
@@ -990,7 +1086,35 @@ a schedule and reports `solidb_fk_orphans{database,collection}` and
 `solidb_unique_duplicates{database,collection}` on `/metrics`, plus a
 warning in the log. Nothing is repaired.
 
+## Integrity checks after 3.7.0
+
+- On a sharded collection, OLD and NEW now use the same collection/key identifier as a FOR scan, including after a retry. The physical shard name stays internal to the write.
+
+- When creating a collection from a dump, solidb-restore forwards the routing field, zone map and optional default. Provision the target zones first. Existing collections retain their configuration.
+
+- A batch with rejected rows returns an execution error with the inserted and failed counts. Check the rows already stored before retrying. The batch does not roll back successful shards.
+
+- solidb-restore requires the server to account for every document, blob chunk and columnar row. A missing or mismatched count or a blob header without a valid length fails the restore. Check the target before retrying because earlier batches can remain.
+
+- An unavailable primary or a failed shard stream interrupts the export. Check the HTTP status and consume the whole body successfully before keeping the file. Discard any partial download.
+
+- Truncate checks assigned primaries and replicas and counts each primary once. An unreachable owner or failed deletion returns an error. A partial failure can leave some shards empty. Pause writes, check all owners and retry.
+
+- VECTOR_SEARCH and the HTTP search endpoint query each primary, merge scores using the index metric and return the global top k candidates. A missing primary fails the search. Upgrade all peers before using filters.
+
+- When the shard key is another field, nodes route competing inserts for the same _key to one primary for arbitration. A duplicate returns HTTP 409. An unavailable shard prevents confirmation of absence. Audit old duplicates separately before deleting records.
+
+- Document writes check the JSON schema and field rules of the logical collection. A strict schema rejects missing required fields with HTTP 400. Updating or removing a rule affects subsequent writes on that node.
+
+- Creating a unique secondary index on multiple shards returns HTTP 501. Expanding a collection with a unique secondary index to multiple shards returns 409. Existing per-shard indexes do not guarantee global uniqueness. Check duplicates before migrating to a single shard.
+
+- A document record requires a doc object and a columnar_row record requires a row object. Missing or invalid payloads stop restoration even with --allow-skipped. Earlier batches can remain in place.
+
+- Imports and solidb-restore route documents to shard primaries. Check the returned counts and read back the keys. A failed batch may have written a prefix. Use the blob upload API for sharded blobs.
+
 ## Backups and point-in-time restore
+
+Verified post-3.7.0, `solidb-dump -o latest.jsonl` preserves the previous regular file on export failure. Allow space for both files. Shell redirection to that path can truncate it immediately. A schema request returning HTTP 503 now fails the export. HTTP 404 is still tolerated for optional schema, rules, foreign-key and counter routes. Dump cursors require a Boolean `has_more` and a nonempty `id` when more rows remain. An incomplete continuation fails the export. Malformed database and columnar listings also fail the dump, including entries without names.
 
 Observed 2026-11-17 on a build of `main` after 2.13.0 (throwaway server,
 solistore). The checkpoint (`POST /_api/backup`) exists since 2.x; the log
@@ -1018,9 +1142,45 @@ position, the log archive and the replay are after 2.13.0 (card #852).
   not kept. Not observed: a restore on RocksDB, transactions, columnar rows
   and blobs in the replay.
 
+## SQL (after 3.4.0; observed 2026-12-06 on a build of `main`)
+
+`POST /_api/database/{db}/sql` with `{"query": "<one SQL statement>", "bind_vars": …, "dry_run": false}`
+translates to SDBQL and runs it; the answer is `{"result": [...], "sdbql": "<the translation>"}`.
+`dry_run: true` or `POST /_api/sql/translate` `{"query": …}` returns the SDBQL only. A
+statement that cannot be translated faithfully → `400 {"error": "SQL parse error: <reason>"}`.
+`/sql` is a Read route; a write needs Write (a viewer gets `403`).
+
+- **Parameters**: `?` and `$1` are `@p1`, `@p2`…; `:name` and `@name` are `@name`. `bind_vars`
+  is an array (`[20, "Paris"]` for `?`, `?`) or an object (`{"1": 20}` fills `$1`, `{"city": …}`
+  fills `:city`). Before 3.4.0 SQL had no parameters at all.
+- **Columns**: a table is a collection, a column a field; `address.city` and `address->>'city'`
+  read nested fields. With two tables every column needs its table:
+  `SELECT name FROM users u JOIN orders o …` → `400` "column \`name\` is ambiguous … name the
+  table: u.name or o.name".
+- **SQL semantics kept**: `age < 18` leaves out documents without `age` (the translation adds
+  `age != null`); `LEFT JOIN` keeps unmatched rows with nulls; `COUNT(col)` skips nulls;
+  `SUM` of no row is `null`; `SELECT COUNT(*) FROM t` gives one row. Before 3.4.0 the old
+  translator dropped `WHERE` parentheses, ran `LEFT JOIN` as an inner join and matched nulls.
+- **Supported**: expressions and functions anywhere (unknown names pass through to SDBQL:
+  `SELECT GEO_DISTANCE(…)`), `GROUP BY`/`HAVING` (by position or alias), aggregates with
+  `DISTINCT`, `FILTER (WHERE …)`, `ORDER BY`, subqueries (`IN`, `EXISTS`, scalar, `FROM`),
+  `WITH` / `WITH RECURSIVE`, `UNION`/`INTERSECT`/`EXCEPT`, window functions, `DISTINCT`,
+  `DISTINCT ON` (a `QUALIFY ROW_NUMBER() … == 1`), `RIGHT JOIN` and `FULL JOIN` anywhere in a
+  `SELECT`'s `FROM` (the rows joined so far are gathered in a list first), `GROUP BY ROLLUP` /
+  `CUBE` / `WITH ROLLUP` (SDBQL's `COLLECT … ROLLUP`, one read) and `GROUPING SETS` (one
+  `COLLECT` per set, `UNION ALL`), `GROUPING(k)`, `NULLS FIRST/LAST`, `OFFSET`, `FETCH FIRST`, `VALUES`; `INSERT … VALUES` (column list
+  required) / `… SELECT`, `ON CONFLICT (_key) DO UPDATE SET x = t.x + EXCLUDED.x` (an UPSERT) and
+  `DO NOTHING`, `UPDATE … FROM`, `DELETE … USING`, `RETURNING` (without it a write returns
+  `NEW`/`OLD` documents). `SET address.city = 'Lyon'` merges into `address`.
+- **Differs from PostgreSQL**: `7 / 2` is `3.5`; nulls sort first ascending (`ORDER BY age` puts
+  a null age first; write `NULLS LAST`); `SELECT *` over a join `MERGE`s the documents (the
+  last table wins on `_key`)).
+- **Refused**: `NATURAL JOIN`, `RIGHT`/`FULL JOIN` in the `FROM` of an `UPDATE` or `DELETE`,
+  `WITH TOTALS`, several statements, DDL (`CREATE`/`DROP`…).
+
 ## Other route families (not exercised)
 
 Blobs (`/_api/blob/{db}/{coll}` upload/download, chunked uploads), cluster
 (`/_api/cluster/*`), triggers, Lua scripts and services (`/api/{db}/{service}`,
-off with `--no-lua`, and absent from a binary built without the `lua` Cargo feature — the default from 3.0, published binaries included), SQL (`POST /_api/database/{db}/sql`), graph RAG, AI agents, sync, changefeed
+off with `--no-lua`, and absent from a binary built without the `lua` Cargo feature — the default from 3.0, published binaries included), graph RAG, AI agents, sync, changefeed
 websocket (`/_api/ws/changefeed`), `GET /metrics`.

@@ -1,7 +1,7 @@
 # Check every push, and deploy storefront.solisoft.net (server s1) when the
 # default branch is green. Same server contract as ../crm and ../booking:
 #
-#   1. `check`  — format, lint, the specs against the Shopify stub and a real
+#   1. `check`  — format, lint, types, the specs against the Shopify stub and a real
 #                 SoliDB (coverage >= 90 %), then the app boots and answers
 #                 /up. Every branch and pull request.
 #   2. `deploy` — the default branch only, only when `check` is green:
@@ -42,8 +42,8 @@ env:
   # download is checked against its SHA-256; changing a version means changing
   # its checksum (soli publishes <asset>.sha256 with each release, SoliDB none:
   #   curl -fsSL <url> | sha256sum).
-  SOLI_VERSION: "3.3.2"
-  SOLI_SHA256: "88082efa5cf4020a9ac67a39bcd392b3ecb1124d24e6f15dbeec1a6f0d371246" # soli-linux-amd64.tar.gz
+  SOLI_VERSION: "3.7.0"
+  SOLI_SHA256: "e383ac3611dcfe58443a15871a2f93632a1ed643a3f63320c5b46b3cb01c4a8c" # soli-linux-amd64.tar.gz
   SOLIDB_VERSION: "2.15.0"
   SOLIDB_SHA256: "64ce9223e84ad581992a7b3ef9842accf01331799da6e5757a9dd8d07034e98b" # solidb-linux-amd64.tar.gz
   # Cache (live stock levels) and sessions live in SoliKV, as on s1
@@ -108,6 +108,10 @@ jobs:
 
       - name: Lint
         run: soli lint
+
+      # Undefined names, wrong arities, unknown members, across files
+      - name: Types
+        run: soli check
 
       # bin/test starts the Shopify stub (stubs/shopify) where .env.test's
       # SHOPIFY_API_URL points, then runs the specs: no spec reaches Shopify.

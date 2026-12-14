@@ -13,7 +13,7 @@ sdb_api POST /_api/database/mydb/index/people '{"name":"idx_city_age","fields":[
 ```
 
 - Types accepted: `persistent` (aliases `skiplist`, `btree`), `hash`,
-  `fulltext`, `bloom`, `cuckoo`. `geo`, `vector` and `ttl` have their own
+  `fulltext`, `bloom`, `cuckoo`, `trigram`, `multikey` and `nonempty` (last two since 3.8). `geo`, `vector` and `ttl` have their own
   endpoints (`"type":"geo"` here → `400 Unknown index type: geo`).
 - A unique violation — from SDBQL `INSERT` or the document endpoint — is
   `400 InvalidDocument`: `Unique constraint violated: fields '["email"]' with
@@ -26,6 +26,19 @@ sdb_api POST /_api/database/mydb/index/people '{"name":"idx_city_age","fields":[
   # "index_used":"idx_city_age"
   ```
   Without a usable index: `"access_type":"full_scan","index_used":null`.
+- **An index read past a quarter of the collection is a scan** (after
+  3.5.0, on `main`, card #1323): the planner counts the index entries
+  first and scans when they pass `max(count / 4, 1024)`, as fetching that
+  many documents one by one costs more. 200,000 rows, `b` in 100 buckets,
+  hash index on `b`: `d.b IN [0..9]` (10 %) → `index_lookup`, `d.b IN
+  [0..29]` (30 %) → `full_scan`. `state IN @s` matching 40 % of 300,000 jobs
+  went from 547 ms to 56 ms. Kept on the index: an `indexHint`, and `FOR …
+  FILTER … LIMIT n` with no SORT (the read stops at the LIMIT; after 3.6.4
+  a scan does too, at the n-th document the FILTER keeps — through 3.6.4
+  `FILTER d.f != null LIMIT 5` with no index read every document, 45 ms per
+  50,000); EXPLAIN and
+  the run agree. Before, such a read was 1.4–2× slower than `POSITION(@s,
+  d.state)`, which no index serves — `IN` was never the thing to avoid.
 - A composite index serves leading fields fixed by `==` or `IN`, then one
   range on the next field (2.6.3+; before that only `==` on *every* field,
   so Soli's `_jobs` claim read every pending row through `idx_state`):
@@ -122,6 +135,27 @@ sdb_api POST /_api/database/mydb/index/people '{"name":"idx_city_age","fields":[
   sparse range that admits null, or an array/object met in the range. TTL,
   Bloom and Cuckoo indexes still read one bound. A range with `LIMIT` and no
   `SORT` reads the whole interval.
+- **Three more index-ordered reads** (after 3.6.3, observed on a build of
+  `main`, 2026-12-11; 50,000 items, persistent `[tenant, code]`,
+  `[tenant, facts.code]`, 25,000 per tenant):
+  - an index on a **nested field** serves `SORT d.facts.code` after
+    `FILTER d.tenant == @t` → `index_sort`, `idx_tenant_facts_code`
+    (50 ms → 0.13 ms for `LIMIT 40, 25`). Through 3.6.3 a dotted path never
+    served a SORT; the read-and-sort was taken without a warning.
+  - **`_key` ranges walk the documents in key order**: `FILTER d._key > @last
+    SORT d._key LIMIT 2000` → `index_sort`, `"index_used":"primary key"`, ~1.5
+    ms a batch at 1.2M documents (through 3.6.3: 1.1–1.6 s, every document
+    after `@last` sorted). `<` with `DESC`, `>=`, `<=` and both bounds too; a
+    non-string bound falls back to a scan. With an extra
+    `AND d.customer_id == @c`, create `[customer_id, _key]` (→ that index,
+    0.16 ms); without it the planner scans (41 ms).
+  - **a filter switched off by a bind var no longer hides the index**:
+    `FILTER d.tenant == @t AND (@show OR d.auto != true)` is folded with
+    `@show`'s value before planning (also `@x == false OR …`,
+    `LENGTH(@ids) == 0 OR …`, `@on AND …`; FILTER, SEARCH, QUALIFY, JOIN ON,
+    PRUNE). Through 3.6.3 the `OR` stayed: no fast path, an "OR scanned"
+    warning, 52 ms → 9–21 ms for the count. Outside a condition
+    `RETURN @f OR 5` is still `true`, not `5`.
 - **EXPLAIN shows the FILTER that runs after an index read** (after 2.7.2):
   `t.amount >= 0 AND t.amount < 20 AND t.status == "open"` → `filters:
   [{…, "documents_before":20, "documents_after":10}]`, `documents_returned`
@@ -280,3 +314,12 @@ by the name **`idx_<field>`** — `Doc.similar(vec, "emb", 2)` called
 `POST /vector/docs/idx_emb/search` and failed with
 `Vector Index 'idx_emb' not found` against an index named otherwise. See
 orm-mapping.md for what `Model.search` / `near` / `within` send.
+
+## Array membership and nonempty fields (3.8 development, verified locally)
+
+POST to `/_api/database/{db}/index/indicators` after upgrading all nodes.
+Use one field or an equality prefix and one field, sparse and non-unique.
+- `{"name":"by_metric","type":"multikey","fields":["customer_id","metric_ids"]}` serves `i.customer_id == @c AND @metric IN i.metric_ids`. Duplicate scalar elements yield one match per document.
+- `{"name":"linked","type":"nonempty","fields":["customer_id","measure_ids"]}` serves `i.customer_id == @c AND LENGTH(i.measure_ids) > 0`. The partial predicate is fixed.
+- Prefixes beyond 256 string bytes, null, complex values or numeric magnitudes at least 2^53 fall back to another read.
+- Guard the field with IS_ARRAY(d.tags) before CONTAINS_ANY or CONTAINS_ALL for multikey reads in 3.8. A positive INTERSECTION_COUNT or LENGTH(INTERSECTION(...)) accepts the same guard. Without it text may mean a substring.

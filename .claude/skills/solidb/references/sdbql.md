@@ -25,7 +25,8 @@ Every example here was run against `solidb 2.4.0`; results are shown as the
   `TO_STRING` does (`{[1 + 1]: "two"}` → `{"2": "two"}`), a key written
   twice keeps its last value. Through 2.13.0: `Expected field name in
   object`; use `ZIP_OBJECT(keys, values)` there.
-- Identifiers in backticks are not supported.
+- A name in backticks may be a keyword (3.4.0): ``LET `size` = 3 RETURN `size` * 2`` → `6`;
+  written bare, `size`, `distinct`, `outer`, `to` and `any` are refused as names.
 - Statement must start with `FOR`, `LET`, `RETURN`, `INSERT`, `UPDATE`,
   `REMOVE` (also `UPSERT`, `REPLACE`, `WITH` CTEs, `CREATE`/`REFRESH
   MATERIALIZED VIEW`, and, since 3.1.0, `EXPLAIN`). Typos produce
@@ -42,8 +43,8 @@ Every example here was run against `solidb 2.4.0`; results are shown as the
 | `QUALIFY` | `QUALIFY expr` | Since 3.1.0. Once, after the body, before `SORT`. See below |
 | `EXPLAIN` | `EXPLAIN [ANALYZE] <query>` | Since 3.1.0. One plan row. See below |
 | `LET` | `LET x = expr` | Also after `SORT`/`LIMIT` (then computed only for surviving rows; not visible to earlier clauses) |
-| `SORT` | `SORT e1 [ASC\|DESC], e2 …` | Stable. Any expression. A row whose key errors sorts as null; an unknown function or a missing bind variable fails the query (through 3.3.0 it sorted everything as null) |
-| `LIMIT` | `LIMIT n` / `LIMIT offset, n` | Bind vars allowed: `LIMIT @o, @n` |
+| `SORT` | `SORT e1 [ASC\|DESC\|@dir], e2 …` | Stable. Any expression. A row whose key errors sorts as null; an unknown function or a missing bind variable fails the query (through 3.3.0 it sorted everything as null). After 3.6.3 the direction can be a bind var, `"ASC"`/`"DESC"` in any case (`{"dir":"desc"}`); anything else → `SORT direction @dir must be "ASC" or "DESC", not "up"`, and an index still serves both directions. Through 3.6.3 `SORT e @dir` did not parse |
+| `LIMIT` | `LIMIT n` / `LIMIT offset, n` | Bind vars allowed: `LIMIT @o, @n`. After 3.6.3 a whole double is its integer (`LIMIT 2.0, 2`, `(CEIL(n / 20) - 1) * 20`, `CLAMP(@n, 1, 100)`), and a fraction, negative, string, `null` or missing bind fails: `LIMIT offset must be a whole number of at least 0, not 2.5`. **Through 3.6.3 any of those counted as 0, silently**: a computed float offset was dropped (page 1 every time) and a float count returned `[]` |
 | `COLLECT` | see below | |
 | `RETURN` | `RETURN expr` / `RETURN DISTINCT expr` | A query with only writes and no RETURN gives `result: []` |
 | `JOIN` | `[LEFT\|RIGHT\|FULL [OUTER]] JOIN coll ON cond` | Binds `coll` to the **array** of matches per row |
@@ -190,6 +191,32 @@ scalar `APPROX_PERCENTILE(array, p)` stays exact. All
 of them merge exactly (parallel scans, ROLLUP / CUBE); the DEC_ ones are
 also sent by shards.
 
+After 3.4.0 (observed 2026-12-05 on a build of `main`) AGGREGATE also takes
+the statistics of two expressions, `CORR(y, x)`, `COVAR_POP(y, x)`,
+`COVAR_SAMP(y, x)`, `REGR_SLOPE(y, x)`, `REGR_INTERCEPT(y, x)`,
+`REGR_R2(y, x)` (the dependent one first, as in SQL; a row counts when both
+are numbers; null when there are too few rows or nothing varies), and
+`VECTOR_AVG(expr)`, the mean of the group's vectors (null rows skipped; a
+value that is not an array of numbers, or vectors of several dimensions,
+fail the query):
+
+```sdbql
+FOR r IN [{g: "a", x: 1, y: 2}, {g: "a", x: 2, y: 4}, {g: "a", x: 3, y: 6.5},
+          {g: "b", x: 1, y: 5}, {g: "b", x: 2, y: 3}, {g: "b", x: null, y: 3}]
+  COLLECT g = r.g AGGREGATE c = CORR(r.y, r.x), slope = REGR_SLOPE(r.y, r.x),
+    at0 = REGR_INTERCEPT(r.y, r.x), n = COUNT()
+  RETURN {g, c, slope, at0, n}
+-- [{"g":"a","c":0.9979487157886733,"slope":2.25,"at0":-0.3333333333333333,"n":3},
+--  {"g":"b","c":-1.0,"slope":-2.0,"at0":7.0,"n":3}]
+FOR r IN [{g: 1, v: [1, 2]}, {g: 1, v: [3, 6]}, {g: 2, v: null}]
+  COLLECT g = r.g AGGREGATE centre = VECTOR_AVG(r.v) RETURN {g, centre}
+-- [{"g":1,"centre":[2.0,4.0]},{"g":2,"centre":null}]
+```
+
+`CORR(r.y)` → `400 "The aggregate CORR takes two arguments"`. Their sums
+are exact, so a parallel scan, a ROLLUP subtotal and the array functions of
+the same name (`CORR(ys, xs)`, `VECTOR_AVG(vectors)`) give the same digits.
+
 `ARRAY_AGG(x ORDER BY k [DESC], … [LIMIT n])` (after 3.1.2, card #1136;
 observed 2026-12-01; `ARRAY_AGG` without ORDER BY = `COLLECT_LIST`, which
 takes the same clause, as does `STRING_AGG(x, sep ORDER BY k)`) keeps the
@@ -303,9 +330,11 @@ the country subtotals, then the grand total):
   0 and the subtotal `(US, null, 3)` has bit 1.
 - `WITH COUNT INTO n` is rolled up like an aggregate (`FR 1`, `US 2`,
   `null 3`).
-- Empty input with group variables: **no rows**, no grand total. No group
-  variables: the one ordinary row (`ROLLUP` adds nothing), including over
-  `[]`. More than 31 group variables: `500` `ROLLUP and CUBE accept at most
+- Empty input with group variables: the grand total alone, as in SQL
+  (from the release after 3.4.0; through 3.4.0 no row): keys `null`,
+  `GROUPING` bits all 1, `COUNT()` / `WITH COUNT` 0, `SUM` 0, `INTO` `[]`.
+  No group variables: the one ordinary row (`ROLLUP` adds nothing),
+  including over `[]`. More than 31 group variables: `500` `ROLLUP and CUBE accept at most
   31 group variables`, even when the input is empty.
 - Super-group aggregates are merged from the detail groups, in the order
   those groups were created. `COLLECT_LIST` / `PUSH` concatenate (`[10, 5]`
@@ -427,6 +456,12 @@ windows after `SORT`; that order differs only for a window with no
 `ORDER BY` of its own: `ROW_NUMBER() OVER ()` behind `SORT e.salary` counts
 1 to 6 in sorted order without `QUALIFY`, and in the body's order with it.
 
+A window written in `SORT` (after 3.4.0, observed 2026-12-06 on a build of
+`main`, card #1290) is computed like a `LET` after the loops and the rows are
+sorted by it: `FOR u IN [{n:'a'},{n:'b'}] SORT ROW_NUMBER() OVER (ORDER BY
+u.n DESC) RETURN u.n` → `["b","a"]`. Through 3.4.0 it was ignored without an
+error and the rows kept the scan order; there, compute it in a `LET` first.
+
 An error in the predicate fails the query (`500`) where `FILTER` drops the
 row: `UPPER() == "X"` → `UPPER requires 1 argument(s)`, and
 `DATE_ADD(e.dept, 1, "day") > 1` → `Invalid date string 'eng'`; both give
@@ -544,7 +579,7 @@ FOR v, e IN 1..1 INBOUND "emp/dee" knows RETURN [v._key, e._from]       -- [["ci
 FOR v IN 1..3 ANY "emp/bob" knows SORT v._key RETURN DISTINCT v._key    -- ["ann","cid","dee"]
 FOR v, e, p IN 2..2 OUTBOUND "emp/ann" knows RETURN p.vertices[*]._key  -- [["ann","cid","dee"]]
 FOR v IN SHORTEST_PATH "emp/ann" TO "emp/dee" OUTBOUND knows RETURN v._key
--- ["dee"]   (direction comes AFTER the target; AQL's `OUTBOUND SHORTEST_PATH` is a parse error)
+-- ["dee"]   (direction after the target; since 3.4.0 AQL's `OUTBOUND SHORTEST_PATH "emp/ann" TO …` order works too)
 ```
 
 From 2.10.4 (observed on servers built from its code, 2026-11-14):
@@ -639,13 +674,13 @@ must be literals.
   (AQL defaults to merging; SoliDB does not.)
 - **Nulls:** `UPDATE … WITH {m: null}` keeps `m: null`; with
   `OPTIONS {keepNull: false}` the field is removed.
-- **UPSERT** looks the document up **only by `_key` / `_id`** (the search
-  value may also be a bare key string). Any other search object never matches,
-  so the INSERT branch runs every time (duplicates). `OLD` is not bound while
-  the UPDATE expression is evaluated (`Variable 'OLD' not found`) but is bound
-  for the `RETURN`. Counter pattern that works:
+- **UPSERT** looks the document up by `_key` / `_id` (the search value may
+  also be a bare key string), or, since 2.10.1, by exactly the fields of a
+  unique index. Any other search object never matches, so the INSERT branch
+  runs every time (duplicates). `OLD` is bound in the UPDATE expression and in
+  the `RETURN` (3.4.0). Counter:
   ```sdbql
-  UPSERT {_key: @k} INSERT {_key: @k, n: 1} UPDATE {n: DOCUMENT("c/" + @k).n + 1} IN c RETURN NEW.n
+  UPSERT {_key: @k} INSERT {_key: @k, n: 1} UPDATE {n: OLD.n + 1} IN c RETURN NEW.n
   -- 1, then 2, …
   ```
   `UPSERT … REPLACE {…} IN coll` replaces instead of merging.
@@ -663,10 +698,13 @@ FOR x IN @arr RETURN x * 2                                  -- {"arr": [1, 2]} �
 INSERT @doc INTO users OPTIONS {overwriteMode: "update"}    -- {"doc": {...}}
 ```
 
-- Missing bind var in `RETURN`: error `Bind variable '@x' not found. Did you
-  forget to pass it in bindVars?`. Missing in `FILTER`: no error, zero rows.
+- Missing bind var: error `Bind variable '@x' not found. Did you
+  forget to pass it in bindVars?`, in `RETURN` and, since 2.9.5, in `FILTER`
+  too (through 2.9.4 a `FILTER` gave zero rows). In `LIMIT @n` it is still
+  swallowed on 3.4.0: no error, zero rows.
 - `@@coll` collection binds do not exist (parse error). `FOR d IN @c` with
-  `c = "users"` iterates the string and returns `[]`.
+  `c = "users"` is one row, the string: `["users"]` (3.4.0; any non-array
+  source is one row, `FOR x IN null` gives `[null]`).
 - Unused bind vars are accepted.
 
 ## Cursor result shape
@@ -680,3 +718,24 @@ INSERT @doc INTO users OPTIONS {overwriteMode: "update"}    -- {"doc": {...}}
 Errors: `{"code": 400, "error": "…", "type": "ParseError"}` (syntax),
 `{"code": 500, "type": "ExecutionError"}` (runtime), `404 CollectionNotFound`,
 `409 ConflictError`. See http-api.md for paging.
+
+## SDBQL 3.8 development build (verified locally)
+
+- `RETURN FILTER_MAP([1,2,3], x -> x > 1, y -> y * 2)` returns `[[4,6]]`. Predicate and mapper run per item.
+- Inside `FOR i IN 1..5 COLLECT AGGREGATE`, use `t=TOP_K_BY(i,i,2)` for the two highest values and `h=HISTOGRAM(i,[1,3,5])` for bucket counts 2 and 3. Use a positive literal for k and explicit increasing edges for a grouped histogram.
+- To keep other aggregates over all rows, use `PERCENTILE_IF(i,50,i<4)`, `PERCENTILES_IF(i,[50,100],i<4)`, `APPROX_COUNT_DISTINCT_IF(i,i<4)` or `APPROX_PERCENTILES_IF(i,[50,100],i<4)`. Ranks precede the condition.
+- For array binds, boolean POSITION and CONTAINS_ARRAY on a field can plan as IN. POSITION with a true third argument still returns an index.
+- In 3.8, INDEX_BY(rows, ["campaign","site"]) and LOOKUP_BY(idx, [campaign,site]) use JSON-serialized keys. Bind idx once in LET. Last duplicate wins. ARRAY_DIFF_BY accepts the same paths. COUNT_DISTINCT_BY, ARRAY_UNIQUE_BY, INTERSECTION_COUNT and UNION_COUNT handle distinct keys or members. PICK_BY and OMIT_BY take (key,value) predicates.
+- Use `LATEST BY o.customer ORDER BY o.placed_at DESC, o._key ASC` before the final SORT to keep the first row in each group. SEMI JOIN orders o ON o.customer == c._key keeps one left row if a match exists. ANTI JOIN does the inverse. The alias is local to ON.
+- 3.8 adds ARG_MIN_IF, ARG_MAX_IF, WEIGHTED_AVG_IF and OBJECT_AGG_IF with the condition last, plus ARRAY_AGG_IF(value,condition), FIRST_NON_NULL and LAST_NON_NULL in COLLECT. SUM_PRODUCT, GEOMETRIC_MEAN and HARMONIC_MEAN accept arrays or aggregate rows. FULL_COUNT() in RETURN gives the pre-LIMIT count. RATIO_TO_REPORT(x) OVER () divides by the partition sum. Put IGNORE NULLS before OVER for FIRST_VALUE, LAST_VALUE, NTH_VALUE, LEAD or LAG.
+- 3.8 adds DATE_BUSINESS_HOURS (local working hours, default 9 to 17), DATE_FISCAL_YEAR (start year), DATE_FISCAL_QUARTER, DATE_GAPS and DATE_STREAK (calendar days). MOVING_MEDIAN and MOVING_PERCENTILE use trailing windows. ANOMALY_SCORE returns absolute modified z-scores or null for zero MAD.
+- 3.8 planner: for LATEST BY d.device ORDER BY d.ts DESC with a single d.tenant == @tenant filter (string or boolean), index [tenant, device, ts] can supply the winning keys. Simple SEMI/ANTI equality joins can hash composite keys. A lone COLLECT AGGREGATE n = COUNT() can count from the index. Add d._key ASC after an ascending indexed sort for stable pagination.
+- 3.8 development: with IS_ARRAY(d.tags) and a compatible multikey index, CONTAINS_ALL probes candidate keys from a short list and CONTAINS_ANY deduplicates keys before loading documents.
+- 3.8 development: a plain ascending SORT on a complete single-field persistent or hash index can count entries for FULL_COUNT() and skip an offset before fetching the page. A cursor avoids scanning skipped entries. Filters and partitioned windows use other plans.
+
+### Optional string counts (tested on 3.8 development after 3.7.0)
+
+With SOLIDB_COUNT_FIELDS=events.tenant, a warm count such as
+`FOR d IN events FILTER d.tenant == @t COLLECT WITH COUNT INTO n RETURN n`
+uses a local tally for string values. A populated collection needs a first
+scan after restart. Concurrent writes can invalidate the tally.

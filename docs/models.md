@@ -42,6 +42,19 @@ User.where({ "active": true, "age": { "gte": 18 } })
 The raw filter used to be discarded silently, so that first query returned
 minors. It now raises with the hash equivalent named in the message.
 
+### A save writes what changed
+
+`save` / `update` on a record that was loaded write the fields it changed since
+(and the ones `save(hash)` / `update(hash)` was given), not every field it read:
+two requests holding the same record and each saving another field keep both
+changes. A field set to `nil` is written as `nil`. List and hash fields are
+always written, whole: a change made in place (`post.tags.push("x")`) is no
+change to dirty tracking, and must still be saved. So a record that holds a
+list and saves overwrites that list: to append from several requests, use
+`push_to` / `add_to_set` / `pull_from` (below) and `reload` a record you keep.
+A record that changed nothing is not written (its `_updated_at` does not move:
+use `touch`). A record built with `Model.new` and never loaded is written whole.
+
 ### Merge-patch semantics
 
 `update(hash)` / `save(hash)` / `.update_all(hash)` **merge** rather than
@@ -264,6 +277,8 @@ raises.
 
 ### Finding Records
 
+When loading a list, Soli reuses model metadata within the result. Rows with a string `type` discriminator still resolve their class individually. Use `pluck` when you only need values and can skip model construction.
+
 ```soli
 # Find by ID
 user = User.find("user123");
@@ -363,6 +378,8 @@ where they differ on document tables: `{ "v": "10" }` matches the number 10 on
 Postgres and MySQL, not on SQLite, D1 or SoliDB; `gt` / `lt` between a number and
 text that is not one matches nothing on SQLite and MySQL, orders by type on
 SoliDB, and is an error on Postgres. Store a field as one type if you filter on it.
+
+On SQLite document tables, numeric range filters only match JSON numbers. Strings, including quoted digits, and booleans are skipped. Integer comparisons retain 64-bit precision. SQLite document sums and averages skip nonnumeric cells and keep integer inputs at their original precision. SQLite compares large integers numerically with equal Floats and groups booleans separately from 0 and 1. Native SQLite uses a wider accumulator for integer sums and checks the final result against the Int range. Group keys and aggregate aliases must be distinct. To group by a field named `n`, choose a count alias with `.group_by("n").aggregate({"rows": ["count"]})`.
 
 **`ne` and a missing field.** `{ "v": { "ne": 10 } }` keeps the documents that have
 no `v` on SoliDB; on SQL they compare as `NULL` and are left out.
@@ -714,7 +731,7 @@ field or an aggregate alias).
 | `.first(n)` | Execute query, return the first `n` records as an **array**. Equivalent to `.limit(n).all`; an existing `.limit()` is overridden. Not available on aggregate or `exists` queries, which return a single value rather than rows. |
 | `.count` | Execute query, return count |
 | `.exists` | Returns a QueryBuilder; chain `.first` for the boolean (`User.where(...).exists.first`) |
-| `.delete_all` | Bulk delete of every matching row: one `DELETE` on SQL; on SoliDB the matching keys are read, then removed by key (a thousand per statement), so nothing outside the match can be reached. Hard delete (ignores soft-delete mode); order/limit/offset/select/group_by are ignored since they don't compose with REMOVE. Returns `null`. |
+| `.delete_all` | Bulk delete of every matching row: one `DELETE` on SQL; on SoliDB the matching keys are read, then removed by key (a thousand per statement), so nothing outside the match can be reached. Hard delete within the selected soft-delete scope; order/limit/offset/select/group_by are ignored since they don't compose with REMOVE. Returns `null`. |
 | `.update_all(hash)` | Execute as a bulk UPDATE — every matching row is patched with `hash` in a single statement, applying [merge-patch semantics](#merge-patch-semantics). Skips validations and lifecycle callbacks; order/limit/offset/select/group_by are ignored since they don't compose with UPDATE. Returns `null`. A write the database refuses raises (as a failed `.first`, `.exists.first` or `delete_all` does) — it is never returned as a value. `record.delete` raises on a refused delete too, with three in-band answers left: `false` when a `before_delete` or a foreign key says no (`_errors` says why), and on SoliDB an `"Error: … not found"` string for a row that is already gone — test `== false` or `type(result) == "string"`, not truthiness. `find_by` / `first_by` raise on SoliDB as on SQL. `sum` over no rows is `0` on SoliDB and `nil` on the SQL adapters — read it with `?? 0`. `Model.transaction(sdbql)` and the static `Model.update(id, …)` / `Model.delete(id)` raise on a refusal too; like `record.delete`, they keep one in-band answer, an `"Error: … not found"` string for a row that is not there. On Postgres a patch containing a *nested object* is refused — merging into a stored object needs per-row recursion, which a bulk statement cannot do. |
 | `.sum(field)` | Sum of field (chain `.first`). |
 | `.avg(field)` | Average of field (chain `.first`). |
@@ -731,6 +748,10 @@ field or an aggregate alias).
 | `.to_query` | Return the generated SDBQL string (for debugging) |
 | `record.traverse(EdgeModel, opts?)` | Instance method: start a graph-traversal QueryBuilder from a saved record. See [Graph Models](#graph-models-edges-and-traversal). |
 | `record.shortest_path(other, via:, direction?)` | Instance method, executes immediately: vertices along the shortest path (`[]` when unconnected). |
+
+Vector ranking runs on reads. Calling `update_all` or `delete_all` after `.similar()` raises even when the query includes a `where` filter. Fetch matches with `.all` first and restrict the write to their keys. Skip the write if there are no matches.
+
+On a soft-delete model, QueryBuilder writes target live rows by default. Use `only_deleted()` for archived rows or `with_deleted()` for both. The selected rows are permanently removed by `delete_all`. On a model without soft deletion, `only_deleted()` raises when used with `update_all` or `delete_all`.
 
 ## Query timeouts
 
@@ -1266,8 +1287,8 @@ A subscription to a class also receives its subclasses' events
   retries delivery. On Cloudflare Workers jobs go to a Queue, which is not
   transactional.
 
-A block handler must come from an application file; `subscribe` with a block
-in a standalone script runs that script on the tree-walker.
+A block handler runs on the bytecode VM, in an application file or a
+standalone script alike.
 
 **Streaming to ES.** `subscribe(OrderPaid, {"stream": "billing", "key": "number"})`
 appends each event to a topic of an [ES](/docs/builtins/es)
@@ -1536,9 +1557,11 @@ b._errors               # [{"field": "lock_version", "message": "is stale: the r
 ```
 
 Every update checks that the stored `lock_version` is still the one the
-record was read with, and bumps it; the check and the write are one atomic
-step (a conditional `UPDATE` on the SQL adapters, an `If-Match` on the
-revision on SoliDB). The static `Model.update(key, changes)` checks the
+record was read with, and bumps it. What is compared is `lock_version`, never
+`_rev`. The check and the write are one atomic step (a
+conditional `UPDATE` on the SQL adapters; on SoliDB, the document is read and
+written back with an `If-Match` on the revision just read, so nothing lands
+in between). The static `Model.update(key, changes)` checks the
 `lock_version` in `changes` when there is one — a form's hidden field, so a
 form submitted after someone else's edit is refused — and the stored one
 otherwise. To answer HTTP, throw the built-in `StaleRecord` (a `DomainError`
@@ -1622,12 +1645,10 @@ After-callbacks only fire when the persist call succeeds. If the native method r
 
 In the after-callbacks of `Model.create(attrs)`, `this` is the record `create` returns, so a field a callback sets is visible on it. For `Model.update(id, attrs)`, `this` holds the attributes passed (after the before-callbacks), plus `_key`/`id` and the metadata the database returned — not the whole stored row; load it with `find` when a callback needs the rest.
 
-Every callback in the table fires on both engines. A callback declared as a
-*method name* runs on the bytecode VM in production; a **closure-form**
-callback (`before_save do … end`) runs on the tree-walking interpreter, because
-it needs the scope it was declared in. The handler falls back automatically and
-before any write happens, so the only difference is speed — the callbacks
-themselves, and their ordering, are identical either way.
+Every callback runs on the bytecode VM, in development as in production. A
+**closure-form** callback (`before_save do … end`) runs in the scope it was
+declared in, as a callback declared by *method name* runs as a method of the
+record.
 
 On hard deletes, [`dependent:` cascades](#cascade-deletes) run between
 `before_delete` and the owner row's removal — a `before_delete` veto skips
@@ -2077,6 +2098,8 @@ recent  = User.includes("posts", { "where": { "views": { "gt": 10 } } }).all
 print(User.includes("posts", "published = @p", { "p": true }).to_query)
 # => ... LET _rel_posts = (FOR rel IN posts FILTER rel.user_id == doc._key AND rel.published == @p RETURN rel) ...
 ```
+
+SQL adapters evaluate hash filters on the related rows in the database, using the same numeric comparisons and collation as a direct query. Read the loaded collection with `user["posts"]`. The accessor `user.posts` starts a new query.
 
 A hash filter here is about the **related** record: `{"published": true}` tests the post, on SoliDB as on SQL (it used to test the parent on a `join`, and to be ignored by a SoliDB `includes`). Its bind values live apart from those of `.where`, so the same field on both sides keeps both values. Values that arrived with the request cannot act as operators (`{"ne": null}`), including inside an `or` / `and` group. `fields` takes field names only — each is validated like a `select` column, and anything else raises.
 
@@ -2832,7 +2855,7 @@ Article.similar("q", "embedding", 5, { "exact": true })  # force exact client-si
 ```
 
 ANN results are approximate, and chained `where` filters are applied *after*
-candidate selection (4×k candidates, capped at 400) — so fewer than `k` rows
+candidate selection (4×k candidates, capped at 400 unless k itself is larger) — so fewer than `k` rows
 may return. Without a `vector_index` declaration, `.similar()` keeps the
 historical client-side path, unchanged. Full details, plus **fulltext**
 (`Model.search`, `_search_score`) and **geo** (`near` / `within`,
@@ -2854,6 +2877,13 @@ user.update();
 user.increment("view_count");      # +1
 user.increment("view_count", 5);   # +5
 user.decrement("stock");           # -1
+
+# Atomic list changes: one UPDATE on the database, so two requests appending
+# at once both keep their value. Every adapter; on a SQL table with real
+# columns, assign the field and save. A field holding a non-list raises.
+post.push_to("tags", "rust")       # append; answers the stored list
+post.add_to_set("tags", "rust")    # append unless already there
+post.pull_from("tags", "draft")    # remove every occurrence
 
 # Update timestamp only
 user.touch();  # Updates _updated_at
@@ -3041,12 +3071,7 @@ deleted = Post.only_deleted().all
 `Post.with_deleted` without parentheses is the function itself, not a query:
 `.all` on it raises `Cannot access property 'all' on Function`.
 
-> **Current limitation:** the soft-delete filter is applied to the rows of a
-> built query — `Post.where(...).all`, `Post.order(...).all`,
-> `Post.limit(...).all`, `Post.where(...).first`. A bare `Post.all`, every `.count` (with or
-> without `where`), and `find_by` still include soft-deleted rows. Until
-> that is fixed, filter explicitly where it matters:
-> `Post.where("doc.deleted_at == null").count`.
+On SQLite, `all`, `count` and SQL eager loads exclude soft-deleted records by default. Use `with_deleted()` to include them in a direct query. A direct `find_by` can still return a deleted record. Use `where(...).first` for a scoped lookup.
 
 Interactions with other features: a soft `delete()` **does not run
 [`dependent:` cascades](#cascade-deletes)** (children survive, so `restore()`
@@ -3208,6 +3233,7 @@ not text (encrypted values are base64).
 The encryption key comes from the `SOLI_ENCRYPTION_KEY` environment variable —
 set it to a long, high-entropy secret (e.g. `Crypto.random_hex(32)`) and keep
 it out of source control.
+If an encrypted string needs a key and none is configured, both `create` and `save` raise before writing. Handle this as a configuration failure. Do not retry with plaintext.
 
 > **Encrypted columns can't be queried by value.** AES-GCM uses a random nonce,
 > so the same plaintext encrypts to different ciphertext every time —
@@ -3653,6 +3679,17 @@ that advisory is a false positive and the assertion is the wrong tool for that
 action.
 
 ## Transactions
+
+Bulk `delete_all` skips callbacks and uploader cleanup. For lifecycle callbacks, call `record.delete` on each record in bounded batches. Storage deletion cannot roll back with a database write. For recoverable bulk removal of exclusively owned blobs, persist one purge request per blob (tenant, storage, collection and ID) in the same transaction as the scoped deletion. Use an existing queue collection. After commit, a worker calls `delete_attachment(config, id)` for disk storage and removes the request only on success. Disk deletion tolerates an already absent ID. Retry errors, verify ownership and check other storage adapters separately.
+
+Use `Account.transaction("serializable") do … end` to choose isolation for the outer block. SoliDB defaults to `read_committed`. With `repeatable_read` or `serializable`, a concurrent change after a key read can cause a conflict at commit, even if the key was absent and another writer inserted it. Check your server version before relying on conflict detection. SoliDB 3.8.0 rejected both conflicts in our tests. On 2.14.0 both transactions committed, even at the stronger isolation levels. An inner block joins its parent and cannot specify isolation. Without a block, a string is an SDBQL statement.
+
+A block returns its value after commit and rolls back if it throws. A failed commit may already have written data. On `COMMIT_OUTCOME_UNKNOWN`, reconcile the operation using its business identifier before retrying. Do not assume rollback or run success callbacks. A confirmed conflict is a rejection.
+
+Both the ORM and Rust HTTP client select the database in the URL. The begin request body contains only the isolation level, as required by SoliDB 3.8. Pass the level to `begin_transaction` and check `SoliDBError::is_commit_outcome_unknown()` on commit errors. A server may explicitly confirm rejection. A lost response or an unexplained HTTP 504 leaves the outcome unknown.
+
+Write a notification record in the same transaction as the order. After a lost reply, look up the order by its unique operation ID before trying again. A worker can retry a pending notification with that same ID. The recipient must deduplicate it if delivery succeeds before the worker records the acknowledgement. An in-memory after_commit callback alone cannot recover after a restart.
+
 
 Execute multiple operations atomically within a database transaction:
 

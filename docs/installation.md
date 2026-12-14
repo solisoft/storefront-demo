@@ -51,6 +51,12 @@ sudo soli update
 Running `soli update` without the needed permissions prints a hint telling you to re-run with
 `sudo`.
 
+`soli update 3.2.0` installs that release, older or newer, without looking up the latest.
+The latest release is read from where `github.com/solisoft/soli_lang/releases/latest`
+redirects, which has no quota. The GitHub API is only the fallback: it allows 60 calls an
+hour per address without a token, and sends `GITHUB_TOKEN` (or `GH_TOKEN`) when one is set.
+When its quota is used up, `soli update` says when it resets.
+
 The download is checked before anything is installed: against the SHA-256 published
 beside it, and — on a binary built with a release key — against the release's
 signature, which only the key's holder can make and which names the version and
@@ -99,7 +105,7 @@ subsystems at build time — see [Configuration → Slim binary](configuration.m
 ```bash
 # SoliDB-only: no Postgres/MySQL/SQLite clients, no PASETO
 cargo install --path . --locked --no-default-features \
-  --features embedding,llm,codegraph
+  --features embedding,llm
 ```
 
 ## Docker
@@ -250,6 +256,12 @@ you prefer the official `--watch` incremental mode, install the CLI yourself at
 # Build the shipped (fat-LTO) binary: target/dist/soli
 cargo build --profile dist --locked
 ```
+
+## Build identity
+
+Run `soli --version --verbose` when two binaries with the same version behave differently. Compare the commit, tracked tree state, source SHA-256, Cargo profile, optimization, debug setting, target and features. Plain `soli --version` keeps its single line.
+
+Before a Git-less build, run `bash scripts/stamp-build.sh > /path/to/copy/.soli-build-info` in the checkout for each new copy, or set `SOLI_BUILD_COMMIT` and `SOLI_BUILD_DIRTY` (true or false) for Cargo. Without provenance, the revision and tree show `unknown`. The digest still covers workspace Rust sources, manifests and lockfile. It does not identify embedded assets or the binary itself.
 
 ## Verifying Installation
 

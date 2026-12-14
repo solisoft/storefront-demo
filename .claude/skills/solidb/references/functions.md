@@ -47,6 +47,7 @@ error.
 | `REGEX_EXTRACT("INV-2024-0042", "INV-(\\d+)-(\\d+)", 2)`, `REGEX_EXTRACT("ana@example.org", "@(?P<domain>.+)$", "domain")`, `REGEX_EXTRACT("abc", "\\d+")` | `"0042"`, `"example.org"`, `null` (after 3.1.2, card #1134: group 0 by default = whole match; a group the pattern lacks → `500 "REGEX_EXTRACT: the pattern has no group 2 (it has 1)"`) |
 | `SLUGIFY("Hello World!")`, `UNACCENT("Hélène")` | `"hello-world"`, `"Helene"` |
 | `LEVENSHTEIN("kitten", "sitting")` | `3` |
+| `SIMILARITY("猫", "狗")`, `NGRAM_MATCH("猫", "狗")`, `SIMILARITY("éé", "ÉÉ")` | `0`, `false`, `1`. Short normalized strings contribute one whole gram each (verified on post-3.8.0 dev). |
 | `JSON_PARSE("{\"a\":1}")`, `JSON_STRINGIFY({a:1})` | `{a:1}`, `"{\"a\":1}"` |
 | `MD5("a")`, `SHA256("a")` | hex digests |
 | `BASE64_ENCODE("hi")`, `BASE64_DECODE("aGk=")` | `"aGk="`, `"hi"` |
@@ -54,17 +55,17 @@ error.
 
 ### Numbers and aggregates over arrays
 
-Math and aggregate functions return JSON floats (`SUM([1,2,3])` → `6.0`,
-`FLOOR(4.8)` → `4.0`); compare numerically, not by string.
+Most math functions return JSON floats (`FLOOR(4.8)` → `4.0`); `SUM`, `MIN`, `MAX`,
+`ABS` and `POW` keep integers. Compare numerically, not by string.
 
 | Call | Result |
 |------|--------|
-| `ABS(-5)`, `CEIL(4.2)`, `FLOOR(4.8)` | `5.0`, `5.0`, `4.0` |
+| `ABS(-5)`, `ABS(-5.0)`, `CEIL(4.2)`, `FLOOR(4.8)` | `5`, `5.0`, `5.0`, `4.0` (after 3.4.0, observed 2026-12-06 on a build of `main`: `ABS` keeps an integer, exact at any size; it was `5.0` before) |
 | `ROUND(2.567, 2)`, `ROUND(2.5)` | `2.57`, `3.0` |
-| `SQRT(16)`, `POW(2, 3)`, `MOD(7, 3)`, `CLAMP(10, 0, 5)` | `4.0`, `8.0`, `1.0`, `5.0` |
+| `SQRT(16)`, `POW(2, 3)`, `MOD(7, 3)`, `CLAMP(10, 0, 5)` | `4.0`, `8`, `1.0`, `5.0` (after 3.4.0: `POW` of an integer to a whole exponent ≥ 0 is an integer up to 2^53, `POW(2, 64)` → `1.8446744073709552e+19`, `POW(2, -1)` → `0.5`, `POW(2.0, 2)` → `4.0`; `POW(2, 3)` was `8.0` before) |
 | `SUM([1,2,3])`, `AVG([1,2,3])` | `6.0`, `2.0` (floats) through 2.9.4; after it `SUM` of integers is an integer: `6`, and `SUM([1, 2.5])` → `3.5`, `SUM([1.0, 2.0])` → `3.0` |
-| `MIN([3,1,2])`, `MAX([3,1,2])`, `MEDIAN([1,5,10])` | `1.0`, `3.0`, `5.0` |
-| `GREATEST(3, null, 7, 5)`, `LEAST(3, null, 7)`, `GREATEST(null, null)` | `7`, `3`, `null` (after 3.1.2, card #1133: any number of values, nulls skipped, `SORT` type order, value unchanged; `GREATEST("2026-03-01T10:00:00Z", null, "2026-11-30T08:00:00Z")` → the later text). Scalar `MAX(3, null)` → `null` (numbers only, null-poisoned), `MAX([1, null, 3])` → `3.0` |
+| `MIN([3,1,2])`, `MAX([3,1,2])`, `MEDIAN([1,5,10])` | `1`, `3`, `5.0` (after 3.4.0, observed 2026-12-06 on a build of `main`: the function forms of `MIN`/`MAX` return the value as given, like the aggregates; they were `1.0`, `3.0` before) |
+| `GREATEST(3, null, 7, 5)`, `LEAST(3, null, 7)`, `GREATEST(null, null)` | `7`, `3`, `null` (after 3.1.2, card #1133: any number of values, nulls skipped, `SORT` type order, value unchanged; `GREATEST("2026-03-01T10:00:00Z", null, "2026-11-30T08:00:00Z")` → the later text). Scalar `MAX(3, null)` → `null` (numbers only, null-poisoned), `MAX([1, null, 3])` → `3` (after 3.4.0; `3.0` before) |
 | `DEC_ADD("0.1", "0.2")` vs `0.1 + 0.2`; `DEC_ADD("19.90", "0.10")`, `DEC_MUL("19.90", 3)`, `DEC_MUL("19.90", "0.2")`, `DEC_DIV("10", "3", 2)`, `DEC_ROUND("0.125", 2)`, `DEC_ROUND("0.125", 2, "half_up")`, `DEC_ROUND("20", 2)`, `DEC_CMP("2.50", "2.5")`, `DEC_SUM(["0.10", null, "0.20"])`, `DEC_ADD("1", null)` | `"0.3"` vs `0.30000000000000004`; `"20.00"`, `"59.70"`, `"3.980"`, `"3.33"`, `"0.12"` (default **half_even**, unlike ROUND), `"0.13"`, `"20.00"`, `0`, `"0.30"`, `null` (after 3.1.2, card #1139: decimals as text or integers, results as text, 28 digits). `DEC_ADD(0.1, "1")` → `500 "DEC_ADD: 0.1 is a float, which holds no exact decimal; pass decimals as text …"`; `DEC_DIV("1", "0", 2)` → `500 "… division by zero"`; `DEC_DIV` without a scale → `500`. `COLLECT … AGGREGATE total = DEC_SUM(l.amount)` over 1,000 rows of "0.10"/"0.20"/"19.90" → `"3373.30"` where `SUM(TO_NUMBER(…))` → `3373.2999999999997`; a float among the values fails the query (`500 "DEC_SUM: 0.5 is a float …"`) |
 | `DEC_SPLIT("10", 3)`, `DEC_SPLIT("100", [50, 30, 20])`, `DEC_SPLIT("0.05", 3)`, `DEC_SPLIT("-10", 3)` | `["3.33","3.33","3.34"]`, `["50.00","30.00","20.00"]`, `["0.01","0.02","0.02"]`, `["-3.33","-3.33","-3.34"]` (after 3.1.2, card #1139: parts of scale 2 by default that add up exactly; extra cents to the largest remainders, the last parts on a tie; `DEC_SPLIT("10.005", 3)` → `500 "… has more digits than the scale 2; round it first"`) |
 | `LET a = ["9.00", "100.00", "-12.50", null]` then `MAX(a)`, `DEC_MAX(a)`, `DEC_MIN(a)`, `DEC_AVG(a)`, `DEC_AVG(a, 2)`, `DEC_ABS("-12.50")`, `DEC_NEG("12.50")` | `"9.00"` (**text order**: "9" > "1"), `"100.00"`, `"-12.50"`, `"32.166666666666666666666666667"`, `"32.17"`, `"12.50"`, `"-12.50"` (after 3.2.0, observed 2026-12-02 on a build of `main`: DEC_MIN/DEC_MAX compare as decimals and return the value as given; `DEC_AVG(arr, scale?, mode?)` keeps at least the digits its values had (`["10.00","20.00"]` → `"15.00"`); a float → `500 "DEC_MAX: 1.5 is a float …"`) |
@@ -188,6 +189,186 @@ See indexes-search.md: `DISTANCE(lat1, lon1, lat2, lon2)` (meters),
 `VECTOR_SEARCH(coll, index, vec, k, opts?)`, `VECTOR_SIMILARITY`,
 `VECTOR_DISTANCE(a, b, "euclidean")`.
 
+### Added after 3.4.0 (observed 2026-12-05 on a build of `main`)
+
+45 functions. Each call below was run on that build and returned the value
+shown. Not in 3.4.0 or earlier (`Unknown function: …` there).
+
+**Statistics of pairs** — `(ys, xs)`, the dependent variable first as in SQL;
+a pair counts when both values are numbers; null when there are too few pairs
+or nothing varies. Also COLLECT aggregates (`CORR(d.y, d.x)`, see sdbql.md).
+
+| Call | Result |
+|------|--------|
+| `CORR([2, 4, 6, 9], [1, 2, 3, 4])` | `0.9943767126843689` |
+| `COVAR_POP([2, 4, 6, 9], [1, 2, 3, 4])` / `COVAR_SAMP(…)` | `2.875` / `3.8333333333333335` |
+| `REGR_SLOPE(…)`, `REGR_INTERCEPT(…)`, `REGR_R2(…)` (same arrays) | `2.3`, `-0.5`, `0.9887850467289719` |
+| `CORR([1, 2, null, 4], [1, "x", 3, 5])` | `1.0` (two pairs left) |
+| `CORR([1, 1, 1], [1, 2, 3])`, `CORR([1], [1])`, `CORR(null, [1])` | `null` each |
+| `CORR([1, 2], [1])` | error `CORR: the two arrays must have the same length (2 and 1)` |
+
+**Events** — events are objects; the time is read at `t`, `ts`, `time` or
+`at` (ms or a date string) unless `time` names a path.
+
+| Call | Result |
+|------|--------|
+| `FUNNEL(ev, ["view", "cart", "buy"], null, {by: "user"})` | `[{step, index, count, rate, step_rate}, …]`, one row per step |
+| `FUNNEL(ev, ["view", "cart"], "1m", {by: "user"})` | steps must follow within 1 minute of the first step's event (also `60000`) |
+| `FUNNEL(ev, ["a", "b"], "1h", {by: "who.id", time: "when", field: "kind"})` | paths for the actor, the time and where a text step is read (`type` by default) |
+| `RETENTION(ev, "week", {by: "u"})` with `ev = [{u: 1, t: "2026-01-05"}, {u: 2, t: "2026-01-06"}, {u: 1, t: "2026-01-13"}, {u: 2, t: "2026-01-12"}, {u: 1, t: "2026-01-20"}, {u: 3, t: "2026-01-14"}]` | `[{cohort: "2026-01-05", size: 2, retained: [2, 2, 1], rates: [1.0, 1.0, 0.5]}, {cohort: "2026-01-12", size: 1, retained: [1, 0], rates: [1.0, 0.0]}]` (weeks start on Monday; index 0 is the cohort's own period) |
+| `RETENTION(ev, "day", {by: "u", first: "signup", returning: "order"})` | the cohort starts at an actor's first `signup` and counts the periods with an `order` (so `retained[0]` may be 0) |
+| `FUNNEL([{type: "view", when: 1000}], ["view"])` | error `FUNNEL: no event has a time at t, ts, time, at: name its field with the option 'time'` (same for `RETENTION`): objects without a time are not counted as nothing |
+| `RETENTION(ev, "week")` | error `RETENTION requires 3 arguments: events, period ("day", "week", "month"), options ({by: "user_id"} at least)`; other options `time`, `field`, `timezone`, `periods` |
+
+**Series** (arrays of numbers, or of `{t, v}` with `t` in ms)
+
+| Call | Result |
+|------|--------|
+| `LTTB([1, 5, 2, 8, 3, 9, 4, 7, 2, 6], 4)` | `[1, 8, 2, 6]` (first, last, and the points that keep the shape) |
+| `TIME_WEIGHTED_AVG([{t: 0, v: 10}, {t: 1000, v: 20}, {t: 4000, v: 0}])` | `17.5` (each value held until the next point) |
+| `TIME_WEIGHTED_AVG(…same…, "linear")` | `11.25` |
+| `TIME_WEIGHTED_AVG([{t: 0, v: 10}, {t: 1000, v: 20}], "locf", 3000)` | `16.666666666666668` (last value lasts until `end`) |
+| `ZSCORE([2, 4, 4, 4, 5, 5, 7, 9])` | `[-1.5, -0.5, -0.5, -0.5, 0.0, 0.0, 1.0, 2.0]` |
+| `ZSCORE([10, 10, 11, 10, 50], 3)` | `[null, null, null, -0.707…, 84.14…]` (each point against the 3 before it; also `"7d"`) |
+| `TIME_WEIGHTED_AVG(s, "locf", "2026-12-05T18:00:00Z")` with `s = [{t: "2026-12-05T10:00:00Z", v: 10}, {t: "2026-12-05T11:00:00Z", v: 20}, {t: "2026-12-05T14:00:00Z", v: 99}]` | `58.25`: these three read a time written as a date (at `t`, `ts` or `time`) and sort by it; the older series functions (`RATE`, `RESAMPLE`…) still read numbers only. Text that is no date: error `TIME_WEIGHTED_AVG: a point's time is neither milliseconds nor a date: "soon"` |
+
+**Geo** (`[lon, lat]` pairs, `{lat, lon}` or GeoJSON, as the other geo functions)
+
+| Call | Result |
+|------|--------|
+| `GEOHASH_ENCODE([2.3522, 48.8566], 7)` / `GEOHASH_ENCODE(48.8566, 2.3522, 5)` | `"u09tvw0"` / `"u09tv"` (two numbers are lat, lon; precision 1–12, default 12) |
+| `GEOHASH_DECODE("u09tvw0")` | `{lat: 48.856887…, lon: 2.351760…, bbox: [min_lon, min_lat, max_lon, max_lat]}` |
+| `GEO_CENTROID({type: "Polygon", coordinates: [[[0,0],[4,0],[4,2],[0,2],[0,0]]]})` | `{"type": "Point", "coordinates": [2.0, 1.0]}` |
+| `GEO_BBOX({type: "LineString", coordinates: [[-3, 5], [4, -2], [1, 9]]})` | `[-3.0, -2.0, 4.0, 9.0]` |
+| `GEO_LENGTH(<Paris–Lyon–Marseille LineString>)` | `669117.68…` metres; a polygon gives its perimeter, a point `0.0`, a position off the globe (lat 95) `null` as in `GEO_DISTANCE` |
+| `GEO_BEARING([0, 0], [10, 0])`, `GEO_BEARING([2.3522, 48.8566], [4.8357, 45.764])` | `90.0`, `150.51…` (degrees clockwise from north) |
+
+**Text**
+
+| Call | Result |
+|------|--------|
+| `TEXT_CHUNK("alpha beta gamma delta epsilon zeta", 12)` | `["alpha beta", "gamma delta", "epsilon zeta"]` (size in characters; ends at a paragraph, line, sentence, then word) |
+| `TEXT_CHUNK("The first sentence is here. The second one follows it closely. A third closes.", 40, 10)` | `["The first sentence is here.", "is here. The second one follows it", "it closely. A third closes."]` (each piece starts with the last whole words, ≤ 10 characters, of the one before) |
+| `TEXT_CHUNK("abcdefghijklmnopqrstuvwxyz", 10, 3)` | `["abcdefghij", "hijklmnopq", "opqrstuvwx", "vwxyz"]` (no spaces: the overlap is in characters) |
+| `STRIP_HTML("<p>Hello <b>world</b> &amp; co.</p><script>x</script><ul><li>one</li><li>two</li></ul>")` | `"Hello world & co.\n\none\ntwo"` (not a sanitiser: `SANITIZE` is) |
+| `JARO_WINKLER("MARTHA", "MARHTA")`, `JARO_WINKLER("DWAYNE", "DUANE")` | `0.9611111111111111`, `0.8400000000000001` |
+| `SNAKE_CASE("HTTPServer errorCode")`, `CAMEL_CASE("http_server error-code")`, `KEBAB_CASE("sha256Hash Value")` | `"http_server_error_code"`, `"httpServerErrorCode"`, `"sha256-hash-value"` |
+| `FORMAT("%s has %d items (%.1f%%), id %05d, %x", "Ada", 3, 42.55, 42, 255)` | `"Ada has 3 items (42.5%), id 00042, ff"` |
+| `FORMAT("%2$s %1$s", "world", "hello")`, `FORMAT("x%sy", null)` | `"hello world"`, `"xy"` (a null writes nothing) |
+| `FORMAT("%d", "x")` | error `FORMAT: %d takes a number, not string` |
+| `FORMAT("%.4x", 255)` | `"00ff"` (a precision on `%d %x %X %o %b` is the least number of digits; as in C it turns the `0` flag off, `%08.4x` gives `"    00ff"`, and `%.0d` of 0 gives `""`) |
+| `REGEX_COUNT("a1b22c333", "[0-9]+")`, `REGEX_COUNT("Hello hello", "hello", true)` | `3`, `2` |
+| `REGEX_COUNT("abc", "")` | `4`: as many as `REGEX_MATCHES` returns, empty matches included |
+| `NUMBER_TO_WORDS(1234)` | `"one thousand two hundred thirty-four"` |
+| `NUMBER_TO_WORDS(80, "fr")`, `(91, "fr")`, `(91, "fr-BE")`, `(80, "fr-CH")` | `"quatre-vingts"`, `"quatre-vingt-onze"`, `"nonante et un"`, `"huitante"` |
+| `NUMBER_TO_WORDS(1250.5, "fr", "EUR")` | `"mille deux cent cinquante euros et cinquante centimes"` (EUR USD GBP CHF CAD; locales en, fr, fr-BE, fr-CH) |
+
+**Validators** — always `true`/`false`, never null; spaces ignored (`IS_VAT` also ignores dots and dashes; `IS_BIC("DEUT-DE-FF")` is `false`).
+
+| Call | Result |
+|------|--------|
+| `IS_VAT("FR40303265045")`, `IS_VAT("FR41303265045")`, `IS_VAT("DE136695976")` | `true`, `false`, `true` |
+| `IS_VAT("40303265045", "FR")`, `IS_VAT("DE136695976", "FR")` | `true`, `false` (with a country the prefix is optional) |
+| `IS_BIC("BNPAFRPP")`, `IS_BIC("BNPAFRPPXXX")`, `IS_BIC("BNPAZZPP")` | `true`, `true`, `false` (8 or 11 characters, a real country code) |
+| `IS_NIR("2 55 08 14 168 025 38")`, `IS_NIR("255081416802539")` | `true`, `false` (French social security number, key checked, `2A`/`2B`; month 01–12 or 20 and up, so `IS_NIR("255131416802521")` is `false` with a right key) |
+
+**Calendar**
+
+| Call | Result |
+|------|--------|
+| `CRON_NEXT("*/15 * * * *", "2026-12-05T10:07:00Z")` | `"2026-12-05T10:15:00.000Z"` |
+| `CRON_NEXT("0 9 * * MON-FRI", "2026-12-05T10:07:00Z", "Europe/Paris")` | `"2026-12-07T08:00:00.000Z"` (09:00 in Paris) |
+| `CRON_NEXT("0 0 31 2 *", "2026-12-05T10:07:00Z")` | `null` (never comes) |
+| `CRON_MATCHES("0 9 * * 1-5", "2026-12-07T09:00:00Z")` | `true`; without a date both read the clock (and are not served from the query cache); a `null` date gives `null` |
+| `CRON_NEXT("30 2 * * *", "2026-10-25T00:30:00Z", "Europe/Paris")` | `"2026-10-25T01:30:00.000Z"`: the first minute `CRON_MATCHES` accepts, so a local time that comes twice (October) is taken twice, one that does not exist (March) is skipped; `SAT-SUN` and `5-0` are ranges ending on Sunday |
+| `HOLIDAYS("FR", 2026)` | `["2026-01-01", "2026-04-06", "2026-05-01", "2026-05-08", "2026-05-14", "2026-05-25", "2026-07-14", "2026-08-15", "2026-11-01", "2026-11-11", "2026-12-25"]` |
+| `HOLIDAYS("FR", 2026, {region: "alsace-moselle"})` | adds `"2026-04-03"` and `"2026-12-26"` |
+| `HOLIDAYS("DE", 2026, {names: true})[1]` | `{date: "2026-04-03", name: "Good Friday", local_name: "Karfreitag"}` |
+| `DATE_BUSINESS_DAYS("2026-12-21", "2026-12-31", HOLIDAYS("FR", 2026))` | `7` (8 without the holidays) |
+| `HOLIDAYS("US", 2026)` | error `HOLIDAYS: no calendar for 'US' (known: BE, DE, FR, LU)` |
+
+Cron expressions have 5 fields (minute hour day-of-month month day-of-week),
+lists, ranges, steps, month and day names, `@daily` and friends; when both day
+fields are restricted either one matches, as cron does.
+
+**Vectors**
+
+| Call | Result |
+|------|--------|
+| `VECTOR_AVG([[1, 2], [3, 6], null])` | `[2.0, 4.0]` (also an aggregate; vectors of different dimensions are an error) |
+| `MMR(c, [0.9, 0.44], 3)[*].k` with `c = [{k: "a", embedding: [1, 0]}, {k: "b", embedding: [0.98, 0.2]}, {k: "c", embedding: [0.6, 0.8]}, {k: "d", embedding: [0, 1]}]` | `["b", "d", "c"]`: the closest, then what is close and unlike the picks (`lambda` 0.5); the candidates themselves come back |
+| `MMR(c, [0.9, 0.44], 3, 1)[*].k`, `MMR(c, [0.9, 0.44], 3, 0)[*].k` | `["b", "a", "c"]` (lambda 1 = relevance alone), `["b", "d", "c"]` (0 = variety alone after the first pick, the closest; ties go to the closer to the query) |
+| `MMR([{k: "a", e: [1, 0]}, {k: "b", e: [0, 1]}], [1, 0.1], 1, 0.5, "e")` | `[{"e": [1, 0], "k": "a"}]`: candidates are vectors, or objects with the vector at `embedding` (or the path given) |
+| `MMR([{k: "a"}], [1, 0], 1)` | error `MMR: candidate 1 has no vector at 'embedding'`; cosine similarity; a query equal to a candidate ties every later pick at lambda 0.5 |
+
+**Arrays and lambdas**
+
+| Call | Result |
+|------|--------|
+| `CONTAINS_ANY([1, 2, 3], [3, 9])`, `CONTAINS_ALL([1, 2, 3], [3, 9])` | `true`, `false` |
+| `CONTAINS_ANY("hello world", ["xyz", "wor"])` | `true` (in a text: substrings) |
+| `CONTAINS_ANY([1], [])`, `CONTAINS_ALL([1], [])` | `false`, `true` |
+| `TAKE_WHILE([1, 2, 5, 1, 2], x -> x < 3)`, `DROP_WHILE(…)` | `[1, 2]`, `[5, 1, 2]` |
+| `FIND_INDEX([1, 2, 5, 1, 2], x -> x > 2)`, `FIND_INDEX([1, 2], x -> x > 9)` | `2`, `-1` |
+
+**Crypto**
+
+| Call | Result |
+|------|--------|
+| `HMAC_SHA512("key", "The quick brown fox jumps over the lazy dog")` | `"b42af09057bac1e2…2ebeeb3a"` (128 hex characters) |
+| `BCRYPT_VERIFY("$2a$12$R9h/cIPz0gi.URNNX3kh2OPST9/PgBkqquzi.Ss7KIUgO2t0jWMUW", "abc123xyz")` | `true` (hash first, as `ARGON2_VERIFY`; null in, null out) |
+| `BCRYPT_VERIFY("not a hash", "x")` | error `BCRYPT_VERIFY: invalid hash format` (also for a cost below 4 or written on one digit); a cost above 14 is refused; at most 64 calls per query, shared with Argon2 |
+
+There is no `BCRYPT_HASH`: hash new passwords with `ARGON2_HASH`.
+
+**Graph measures** over an edge collection (each `(edge_collection, options?)`,
+one object per node, all rows unless `limit` is given). Run on `links`, edges
+`n/a→n/b→n/c→n/a`, `n/c→n/d→n/e`, `n/f→n/g`:
+
+| Call | Result |
+|------|--------|
+| `CONNECTED_COMPONENTS("links")` | `[{component: "n/a", node: "n/a", size: 5}, … , {component: "n/f", node: "n/g", size: 2}]`: direction ignored, largest component first, `component` = its smallest node id |
+| `BETWEENNESS("links", {limit: 2})` | `[{node: "n/c", score: 5.0}, {node: "n/b", score: 3.0}]` highest first; options `directed` (true), `normalized` (false), `sample` (estimate from n sources), `limit` |
+| `CLOSENESS("links", {directed: false, limit: 2})` | `[{node: "n/c", score: 0.5333333333333333}, {node: "n/d", score: 0.4444444444444444}]` (Wasserman–Faust: a small component scores low, a node that reaches none 0) |
+| `TRIANGLE_COUNT("links", {limit: 2})` | `[{coefficient: 1.0, node: "n/a", triangles: 1}, {coefficient: 1.0, node: "n/b", triangles: 1}]` (undirected; local clustering coefficient) |
+
+An unknown option is `400` `CLOSENESS: unknown option 'sample'`; an unknown
+collection is a `404`. The whole edge collection is read on every call:
+compute once in a `LET`. Self-loops and duplicate edges do not count.
+
+### Added after 3.4.0, second set (observed 2026-12-06 on a build of `main`)
+
+22 functions, and new arguments to three. Each call below was run on that
+build and returned the value shown. `Unknown function: …` on 3.4.0.
+
+| Call | Result |
+|------|--------|
+| `MAD([1, 1, 2, 2, 4, 6, 9])` | `1.0` (median of the distances to the median; **not** scaled by 1.4826; values that are not numbers are skipped, as MEDIAN does) |
+| `SKEWNESS([3, 4, 5, 2, 3, 4, 5, 6, 4, 7])`, `KURTOSIS(same)` | `0.3595430714067975`, `-0.15179963720841477` (Excel's `SKEW` and `KURT`: kurtosis is the excess); `SKEWNESS` needs 3 values, `KURTOSIS` 4, both null when nothing varies |
+| `FOR x IN [3, 4, 5, 2, 3, 4, 5, 6, 4, 7] COLLECT AGGREGATE k = KURTOSIS(x), m = MAD(x) RETURN [k, m]` | `[-0.15179963720841477, 1.0]` (the three are aggregates too) |
+| `WEIGHTED_AVG([10, 4], [2, 1])`, `WEIGHTED_AVG([1, 2], [0, 0])` | `8.0`, `null` (values first, weights second; a pair counts when both are numbers) |
+| `FOR b IN [{p: 10, q: 2}, {p: 4, q: 1}] COLLECT AGGREGATE w = WEIGHTED_AVG(b.p, b.q) RETURN w` | `[8.0]` (aggregate of a pair, exact sums) |
+| `PROPORTION_TEST(200, 2000, 260, 2000)` | `{rate_a: 0.1, rate_b: 0.13, difference: 0.03, lift: 0.30000000000000004, z: 2.973724282623409, p_value: 0.0029420930704592823, confidence_interval: [0.0102…, 0.0497…], significant: true}` (two-proportion z-test, pooled; 5th arg `{confidence: 0.99}`, 0.95 by default) |
+| `T_TEST([19.7, 20.1, 20.3, 19.9, 20.4], [20.6, 20.9, 20.5, 21.2, 20.8])` | `{mean_a: 20.08…, mean_b: 20.8, difference: 0.7199999999999989, lift: 0.0358…, t: 4.063195065478318, df: 7.984128269495503, p_value: 0.003632478217214379, confidence_interval: [0.3112…, 1.1287…], significant: true}` (Welch, two-sided; b − a; 2 numbers per group at least) |
+| `FORECAST_LINEAR([10, 12, 14, 16], [4, 5])`, `FORECAST_LINEAR([{t: "2026-01-01T00:00:00Z", v: 1}, {t: "2026-01-02T00:00:00Z", v: 2}], "2026-01-10T00:00:00Z")` | `[18.0, 20.0]` (plain numbers sit at positions 0, 1, 2…), `10.0` (least-squares line; `at` a number, a date or an array) |
+| `LET c = H3_CELL([2.3522, 48.8566], 7) RETURN [c, LENGTH(H3_NEIGHBORS(c)), LENGTH(H3_NEIGHBORS(c, 2)), H3_CENTER(c)]` | `["871fb4662ffffff", 7, 19, {type: "Point", coordinates: [2.358971483299521, 48.85999060453497]}]` (resolution 0–15; neighbours include the cell, nearest first, k ≤ 100; `H3_BOUNDARY(c)` a closed GeoJSON Polygon, 7 positions here; a cell across the antimeridian is a MultiPolygon of its two sides, so test `type` before reading `coordinates[0]`) |
+| `GEO_DESTINATION([2.3522, 48.8566], 10000, 90)` | `{type: "Point", coordinates: [2.4888861153337984, 48.8565192171027]}` (start, **distance in metres, then bearing** in degrees) |
+| `GEO_SIMPLIFY({type: "LineString", coordinates: [[0, 0], [0.0001, 0.000001], [0.0002, 0], [1, 0]]}, 10)` | `{type: "LineString", coordinates: [[0.0, 0.0], [1.0, 0.0]]}` (Douglas-Peucker, tolerance in metres) |
+| `JSON_SCHEMA_ERRORS({name: "", age: -1}, {type: "object", required: ["name", "email"], properties: {name: {type: "string", minLength: 1}, age: {type: "integer", minimum: 0}}})` | `[{path: "", message: "\"email\" is a required property"}, {path: "/age", message: "-1 is less than the minimum of 0"}, {path: "/name", message: "\"\" is shorter than 1 character"}]` (`JSON_SCHEMA_VALID` gives the boolean; 100 errors at most; null schema → null) |
+| `JSON_SCHEMA_VALID(1, {"$ref": "http://169.254.169.254/latest"})` | error `JSON_SCHEMA_VALID: the $ref 'http://169.254.169.254/latest' points outside the schema; only references inside it ("#/$defs/…") are followed, nothing is fetched` (**no URL or file is fetched**; `pattern` uses a linear regex engine, no look-around) |
+| `JSON_SCHEMA_VALID("nope", {format: "email"})` | `false` (`format` is checked: email, date, uri…) |
+| `IS_ISBN("978-0-306-40615-7")`, `IS_ISBN("0-306-40615-2")`, `IS_EAN("4006381333931")` | `true` each (hyphens and spaces ignored; EAN-8, UPC-A, EAN-13, GTIN-14) |
+| `IS_POSTCODE("75001", "FR")`, `IS_POSTCODE("SW1A 1AA", "GB")`, `IS_POSTCODE("1234", null)` | `true`, `true`, `false` |
+| `IS_POSTCODE("1234", "ZZ")` | error `IS_POSTCODE: no postal code format for 'ZZ' (known: AT AU BE BR CA CH CZ DE DK ES FI FR GB GR IE IN IT JP LU NL NO PL PT SE SK US)` |
+| `PARSE_USER_AGENT("Mozilla/5.0 (Windows NT 10.0; Win64; x64) … Chrome/120.0.0.0 Safari/537.36 Edg/120.0.2210.91")`, `PARSE_USER_AGENT("curl/8.4.0")` | `{browser: "Edge", browser_version: "120.0.2210.91", os: "Windows", os_version: "10", device: "desktop", bot: false}`, `{browser: "curl", browser_version: null, os: null, os_version: null, device: "bot", bot: true}` (no device database; Windows 11 says 10) |
+| `UUIDV5("dns", "www.example.com")` | `"2ed6657d-e927-568b-95e1-2665a8aea6a2"` (RFC 9562 vector; namespace `dns`, `url`, `oid`, `x500` or a UUID) |
+| `DATE_FORMAT("2024-12-06T23:30:00Z", "%a %-d %b, %H:%M", "Europe/Paris", "de")` | `"Sa. 7 Dez., 00:30"` (4th arg locale: en fr de es it nl pt, `"fr-FR"` reads as `fr`; names follow the time zone; `%c` and `%v` translated too; a flag on a name, `%^B`, is refused in every language) |
+| `HUMAN_TIME("2024-12-04T12:00:00Z", "2024-12-06T12:00:00Z", "de")`, the same 5 minutes before in `"fr"` | `"vor 2 Tagen"`, `"il y a 5 minutes"` (3rd arg locale) |
+| `NUMBER_FORMAT(1234.5, 2, "fr", "EUR")`, `NUMBER_FORMAT(1234.5, 2, "de-CH", "CHF")`, `NUMBER_FORMAT(-5, 2, null, "USD")` | `"1 234,50 €"` (narrow no-break space, then a no-break space), `"CHF 1’234.50"`, `"-$5.00"` (4th arg currency code) |
+| `LLM("hi")`, `CLASSIFY("text", ["a", "b"])` | `null` each **when no LLM provider is configured** (the provider of `EXTRACT`: `NL_DEFAULT_PROVIDER` and the API keys in `_env`); options `LLM(prompt, {provider, system})`, `CLASSIFY(text, labels, {provider, instructions})`, labels an array or `{label: description}`; the answer is matched to one label, else null. Never served from the query cache: one provider call per row |
+| `CLASSIFY("x", ["a"])`, `CLASSIFY(null, ["a"])` | error `CLASSIFY: the labels are an array of at least 2 texts, or an object of label: description` (arguments are checked before a null text returns null) |
+| `LLM("hi", {provider: "nope"})` | error `LLM: unknown provider 'nope' (known: openai, anthropic, ollama, gemini)` |
+
 ### Window functions
 
 `ROW_NUMBER()`, `RANK()` and aggregates with `OVER (PARTITION BY … ORDER BY …)`
@@ -290,3 +471,12 @@ is confirmed.
 
 **Not functions** (despite appearing in SoliDB's own reference): `SLEEP`
 (`Unknown function: SLEEP`). `COLLECTION(@name)` does not exist either.
+
+**Accepted after 3.4.0** (build of `main`, 2026-12-05; semantics above):
+CORR COVAR_POP COVAR_SAMP REGR_SLOPE REGR_INTERCEPT REGR_R2 FUNNEL RETENTION
+LTTB TIME_WEIGHTED_AVG ZSCORE GEOHASH_ENCODE GEOHASH_DECODE GEO_CENTROID
+GEO_BBOX GEO_LENGTH GEO_BEARING TEXT_CHUNK STRIP_HTML JARO_WINKLER SNAKE_CASE
+CAMEL_CASE KEBAB_CASE FORMAT NUMBER_TO_WORDS REGEX_COUNT IS_VAT IS_BIC IS_NIR
+CRON_NEXT CRON_MATCHES HOLIDAYS VECTOR_AVG MMR CONTAINS_ANY CONTAINS_ALL
+TAKE_WHILE DROP_WHILE FIND_INDEX HMAC_SHA512 BCRYPT_VERIFY
+CONNECTED_COMPONENTS BETWEENNESS CLOSENESS TRIANGLE_COUNT

@@ -3,7 +3,7 @@
 # The first fulfillment's status, "not shipped yet" without one
 def fulfillment_status(order)
   nodes = order.dig("fulfillments", "nodes") ?? []
-  return translated("account.unfulfilled") if nodes.empty?
+  return I18n.translate("account.unfulfilled") if nodes.empty?
 
   _status_text(nodes.first["status"])
 end

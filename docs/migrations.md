@@ -74,9 +74,24 @@ end
 soli db:migrate generate create_users_table
 ```
 
-Two migrations cannot share a version: the runner refuses to start and names
-both files (it used to apply one and skip the other). The generators never
-write one that is taken.
+Versions sort numerically, so version `9` runs before `10`. The same order
+applies to rollback and `--to`. Each version must be unique on its resolved
+connection. If two files target the same connection after applying
+`--connection` or the default, the runner stops and names both files.
+
+Before running any `down` function, the runner reads the applied history on
+each configured connection in scope, even if its last migration file is gone.
+It checks the connection, version and recorded name of every migration to
+revert, including those selected by `--step` and `--to`. If a file is missing
+or renamed, restore the original file before retrying. Keep applied files
+unchanged. The history does not store a checksum.
+
+Use `--connection NAME` to limit the check to one database. With `--tenant KEY`,
+only tenant connections participate. Without it, only shared connections do.
+If a required history is unavailable, the rollback stops.
+
+If SoliDB cannot read the migration history, the command stops before replaying
+any migrations on that connection.
 
 This creates a timestamped migration file:
 ```
@@ -109,12 +124,30 @@ soli db:migrate redo
 soli db:migrate reset
 ```
 
+`redo` validates the applied history, then runs `down` and `up` for the
+last applied migration only. It leaves pending files alone and does nothing
+on a fresh database. Use `up` to apply pending files. A `--to` target must
+have both a file and an applied record on each connection where it occurs.
+
+SQLite connections pointing to the same file share one history. SQLite
+recognizes the history table regardless of ASCII letter case.
+
+On SQLite and native PostgreSQL each migration runs in a transaction with
+its history update. The runner rechecks the version and recorded name under lock before executing the file. Retry the command if another runner changed that entry. Both halves of `redo` share one transaction. If a
+migration fails, earlier completed migrations remain committed. Keep
+transaction control out of `db.execute`. Commands that require running outside
+a transaction, such as PostgreSQL `CREATE INDEX CONCURRENTLY`, must run
+separately. Changes on other connections and external side effects are outside
+this transaction. MySQL, SoliDB, D1 and Hyperdrive do not offer this guarantee.
+
 ### Check Status
 
 ```bash
 # Show migration status
 soli db:migrate status
 ```
+
+An applied version with no matching file appears as `up (missing file)`. Restore the original file before rolling it back.
 
 Output:
 ```

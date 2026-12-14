@@ -6,9 +6,8 @@ main = "app.sl"
 # on the server. 3.3.1 is the first release whose LiveView connect carries the
 # mount URL's query (lang #1318). Keep it equal to SOLI_VERSION in
 # .github/workflows/ci.yml.
-soli_version = "=3.3.2"
+soli_version = "=3.7.0"
 
-# `soli test --strict`: a run that checks nothing fails (no test ran, a test
-# without an assertion, `expect` without a matcher, an unexpected 500).
-[test]
-strict = true
+# No [test] table here: a soli older than the one that reads it (2.44.1 on the
+# server) cannot load this manifest, so it ignores the pin above and runs the
+# app itself. `soli test --strict` is passed by bin/test instead.

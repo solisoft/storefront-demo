@@ -760,12 +760,15 @@ A box whose content spans a page break omits its background and border (and reco
 { "type": "page_break" }
 ```
 
-**image** — draw at the cursor. Sizing: `width` only → height derives from the aspect ratio; `height` only → width derives; **both** → the image scales to fit inside the `width`×`height` box ("contain", aspect preserved, never stretched). `value` is an `http(s)` URL, `file://` path, or `data:` URI. `alt` supplies the figure's alt text for [tagged output](#accessible--tagged-output). The cursor is not advanced. Raster formats (PNG, JPEG, WebP, GIF) **and SVG** are accepted — SVG is auto-detected and embedded as a PDF Form XObject (real vectors, not a pixmap), so a logo stays sharp at any placed size (`<text>` in the SVG uses the fonts from `font_dirs`). `http(s)` SVGs obey `fetch_images` like any other image. In an inline SVG `data:` URI, write colors as either a literal `#` (`fill='#0f766e'`) or the URL-encoded `%23` (`fill='%230f766e'`) — both work; SVG percentages like `width='50%'` are left intact.
+**image** — draw at the cursor. Sizing: `width` only → height derives from the aspect ratio; `height` only → width derives; **both** → the image scales to fit inside the `width`×`height` box ("contain", aspect preserved, never stretched). `value` is an `http(s)` URL, `file://` path, or `data:` URI. `alt` supplies the figure's alt text for [tagged output](#accessible--tagged-output). The cursor is not advanced, unless `"flow": true`: then the image is laid out as a paragraph is — on the next page when it does not fit on this one, capped to the width left, the cursor moved below it (an image inside `columns` always flows). Raster formats (PNG, JPEG, WebP, GIF) **and SVG** are accepted — SVG is auto-detected and embedded as a PDF Form XObject (real vectors, not a pixmap), so a logo stays sharp at any placed size (`<text>` in the SVG uses the fonts from `font_dirs`). `http(s)` SVGs obey `fetch_images` like any other image. In an inline SVG `data:` URI, write colors as either a literal `#` (`fill='#0f766e'`) or the URL-encoded `%23` (`fill='%230f766e'`) — both work; SVG percentages like `width='50%'` are left intact.
 
 ```json
 { "type": "image", "value": "https://acme.example/logo.png", "width": 100 }
 { "type": "image", "value": "file://brand/logo.svg", "width": 120, "alt": "Acme logo" }
+{ "type": "image", "value": "file://charts/q3.svg", "width": 480, "flow": true }
 ```
+
+A music score goes in as flow images, a system each: see [Music notation](/docs/eui/widgets-data#w-music-notation) (`score_pdf_images`).
 
 **table** — a grid of cells. Optional `data` binds the single template row to an array, repeating it per item. A non-empty `header_columns` repeats on every page the table spans; a non-empty **`footer_columns`** row closes the table AND repeats just above every intra-table page break (the "carried forward" subtotal band — its cells interpolate against the root data, not row items). `options.stripe` (hex) zebra-stripes every second body row; a cell's own `fill` paints its background (over the stripe — totals, highlights); `colspan` merges a cell across column slots (summary rows); **`rowspan`** merges it down across rows — the slots it claims are skipped in the rows beneath, so those rows supply fewer cells, and the cell is drawn once at its own row tall enough to cover them all (use `valign` to centre it). `rowspan` applies to a table's literal `rows`; a data-bound table repeats one template row, so there is nothing to span.  `valign` (`top`/`middle`/`bottom`) positions a cell's content vertically in its row.
 
@@ -939,6 +942,19 @@ A `paragraph` may carry `spans` instead of `value` to mix weight, size, color, a
 ```
 
 Span fields: `text` (required), `fontSize`, `fontWeight`, `italic` (bool), `mono` (bool — monospace, e.g. for `code`), `color` (hex), `link` (external URL), `underline` / `strike` (bool — the stroke follows the span's color, so a red `strike` span reads as a redlined price). `italic` and `mono` need the matching faces in the font dir (Titillium italics + JetBrains Mono ship by default); if a face is missing the span degrades to the nearest available one.
+
+**A formula in the line.** A span may carry a picture instead of `text`: `svg` (an SVG document) with its `width`, its `height` above the baseline and its `depth` below it, in pt, and an `alt` text for tagged PDFs. It sits on the line's baseline, never breaks, stays vector, and the line grows when it stands taller or deeper than the text. `eui_math(src, opts)` answers exactly those four fields for a LaTeX formula (an EUI app's catalogue also has `math_svg`); give it the paragraph's `fontSize` as `size`:
+
+```soli
+f = eui_math("x^2 + \\frac{1}{2}", {"size": 12})
+spans = [
+  {"text": "so "},
+  {"svg": f["svg"], "width": f["width"], "height": f["height"], "depth": f["depth"], "alt": "x squared plus one half"},
+  {"text": " holds."}
+]
+```
+
+A span without a `width` and `height` is skipped with a warning. For a formula on its own line, put it in a `spans` paragraph alone, or use an `image` with the SVG as a `data:` URI.
 
 **From markdown.** [`Markdown.to_spans(md)`](markdown) parses inline markdown — `**bold**`, `*italic*`, `` `code` `` (→ mono), `[text](url)` — into exactly this spans array, so you can author rich text as markdown:
 

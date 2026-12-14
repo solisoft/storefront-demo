@@ -185,7 +185,7 @@ adapter); an app that changes adapter reads these:
 
 | | SoliDB | SQL document tables |
 |---|---|---|
-| `sum`, and the sums of `group_by` / `aggregate` | `60`: whole sums stay whole | `60.0`: floats |
+| `sum`, and the sums of `group_by` / `aggregate` | `60`: whole sums stay whole | `60` on SQLite and D1, `60.0` (floats) on Postgres and MySQL; text skipped, `nil` when nothing numeric is left (`0.0` on MySQL) |
 | `group_by` on a number | `10` | `10` on SQLite and D1, `"10"` on Postgres and MySQL |
 | `{ "v": { "ne": x } }` | keeps the rows without `v` | leaves them out |
 | `update` / `save(hash)` with a nested object or `nil` | merges one level, stores the `nil` | merges recursively, removes the key |
@@ -575,8 +575,10 @@ What to know:
 
 ### Creating and migrating a site's database
 
-A site's database is created explicitly — when the site is created, not on its
-first request:
+Create each SQL database when you provision the site. On SoliDB, skip
+`db:create`. The first `db:migrate up --tenant acme` creates `site_acme`
+for a connection with `database = "site_{tenant}"`. The migration helpers and
+the `_migrations` history use that same database for up, status and rollback.
 
 ```bash
 soli db:create --tenant acme          # CREATE DATABASE site_acme (SQLite: the file)
@@ -763,15 +765,15 @@ compiled in.
 ```bash
 # SoliDB only (no SQL client crates)
 cargo install --path . --locked --no-default-features \
-  --features embedding,llm,codegraph
+  --features embedding,llm
 
 # Postgres only (no MySQL, no SQLite)
 cargo install --path . --locked --no-default-features \
-  --features embedding,llm,codegraph,postgres
+  --features embedding,llm,postgres
 
 # SQLite only — the client is bundled, so nothing to install on the host
 cargo install --path . --locked --no-default-features \
-  --features embedding,llm,codegraph,sqlite
+  --features embedding,llm,sqlite
 ```
 
 Full table: [Configuration → Slim binary](configuration.md#slim-binary-cargo-features).

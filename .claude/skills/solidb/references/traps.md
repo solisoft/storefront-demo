@@ -46,8 +46,8 @@ involved).
    FOR x IN (existing == null ? [1] : []) INSERT {email: @e} INTO subs RETURN NEW.email
    ```
 3. **No `@@collection` binds.** `@@c` is a parse error
-   (`Expected bind variable name after '@'`); `FOR d IN @c` iterates the
-   string and returns `[]`. Whitelist the name and splice it into the text.
+   (`Expected bind variable name after '@'`); `FOR d IN @c` with a string
+   gives one row, the string itself (3.4.0). Whitelist the name and splice it into the text.
 4. **`NOT a == b` parses as `(NOT a) == b`** → usually no rows. Use `a != b`
    or `!(a == b)`.
 5. **Comments are `--` only.** `//`, `/* */`, `#` are parse errors.
@@ -264,6 +264,21 @@ builds of the tree released as 3.1.0.
 50. **`FILTER d.x == v` through a `bloom` or `cuckoo` index answers `[]`
     through 3.3.0** for any value written after the index was created. After
     3.3.0 these indexes answer like `hash`.
+51. **Through 3.5.0, `FILTER … SORT … LIMIT n` through a compound index
+    holds every match in memory** when the SORT is not the index's order
+    (two sort fields, or a field the index does not end on). Soli's job
+    claim, `FILTER doc.state IN ["pending","scheduled","failed"] AND
+    doc.run_at <= now SORT doc.priority DESC, doc.run_at ASC LIMIT 4` over
+    `idx_jobs_claim` `[state, run_at, priority]`, read every due job first.
+    Observed on 3.4.0, 300,000 jobs of ~1 KB (180,000 due): 9.7 s per claim,
+    six at once peaked at 5.1 GB and were OOM-killed at a 6 GB cap; a server
+    polled every two seconds this way grew until it was killed. With
+    `SOLIDB_MAX_INTERMEDIATE_ROWS` below the match count it fails: `Query
+    exceeded the intermediate row limit`. After 3.5.0 the matches are
+    streamed and only `offset + count` rows kept (1.4 s, same rows). On an
+    older server keep the matching set small (purge `failed`/`done` jobs),
+    or sort on the single field the index ends on, which is read in index
+    order.
 
 ## HTTP / server
 
@@ -319,8 +334,8 @@ builds of the tree released as 3.1.0.
   nested array; the vector-index example posts to
   `/_api/database/mydb/collection/docs/vector-index` (real route:
   `POST /_api/database/{db}/vector/{coll}`).
-- Soli `www/docs/solidb-reference.md`: recommends `@@name` collection binds
-  (`{"@coll": "users"}`) — SoliDB rejects them; says `.exists` returns a
+- Soli `www/docs/solidb-reference.md` (up to 3.2.2): recommended `@@name`
+  collection binds (`{"@coll": "users"}`) — SoliDB rejects them; says `.exists` returns a
   Boolean and `.pluck` an Array, and lists `.sum/avg/min/max` as numeric
   aggregates — they return QueryBuilders (`.first` answers the number).
 - Soli `www/docs/models.md` up to some 2.3x said SoliDB `ilike` is "also

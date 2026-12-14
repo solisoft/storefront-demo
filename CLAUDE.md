@@ -21,7 +21,7 @@ it when you work there. The full reference is in `docs/` (refreshed by
    POSTs to a URL; it does not prove the form on the page submits.
 
 A failing step is fixed at its cause: no weakened assertion, lowered coverage
-bar or skipped hook. `/soli-verify` runs steps 1–3. `soli fmt` skips
+bar or skipped hook. `/soli-verify` checks formatting without edits, then lint, types, assertions and coverage. `soli fmt` skips
 `.html.slv` templates: indent those by hand.
 
 **Specs prove refusals too**: next to each success, the invalid input, the user
@@ -40,6 +40,7 @@ with no argument for the real list.
 | Migration | `soli db:migrate generate create_posts` |
 | Seed | `soli db:seed generate demo_posts` |
 | View component | `soli generate component post_card` |
+| Feature slice (use case, controller, spec, route) in `app/features/` | `soli generate feature billing/pay_invoice` |
 | A model, controller or spec alone | write it by hand, next to the existing ones |
 
 - `soli generate` writes into the **nearest project above the cwd**. Never run
@@ -64,6 +65,8 @@ matches); `docs/builtins.md` is indexed by its headings (`grep -n "^##"`).
 | Forms, nested params, validation schemas | `form_with`, `permit`, `V.*` | `docs/forms.md`, `docs/request-params.md`, `docs/validation.md` |
 | Rate limit, circuit breaker, retry; spam without captcha | `RateLimiter`, `CircuitBreaker`, `Retry.with_backoff`; `spam_check(req)` | `docs/builtins.md`, `docs/security/spam.md` |
 | Cache, KV, feature flags | `Cache.*`, `KV`, `FeatureFlags.enabled?` | `docs/builtins.md`, `docs/feature-flags.md` |
+| One folder per use case; an endpoint that declares its own route | `app/features/`, `soli generate feature`, `class X < Action` | `docs/vertical-slices.md` |
+| A provider behind an interface, swapped per environment / in specs | `adapt(Port)`, `adapter(Port)`, `with_adapter` | `docs/ports-and-adapters.md` |
 | Uploads, S3, image resize | `find_uploaded_file(req, …)`, `S3.*`, `Image` | `docs/builtins.md`, `app/models/CLAUDE.md` |
 | PDF, invoices, Factur-X | `PDF.render`, `PDF.facturx` | `docs/builtins/pdf.md` |
 | Email out / in | `soli generate mailer`, `Imap`, `Pop3` | `docs/mailer.md` |
@@ -90,7 +93,7 @@ Also in `docs/`: `docs/introduction.md`, `docs/installation.md`, `docs/configura
 `docs/linting.md`, `docs/live-reload.md`, `docs/static-server.md`, `docs/editor-integration.md`,
 `docs/metaprogramming.md`, `docs/native-kernels.md` (typed functions as machine code),
 `docs/native-bridge.md`, `docs/desktop.md`, `docs/auto-update.md`, `docs/encoding.md`, `docs/base64.md`,
-`docs/benchmarks.md`, `docs/ai.md`, `docs/ai-agents.md`, `docs/ai-evals.md`; testing in
+`docs/roadmap.md`, `docs/benchmarks.md`, `docs/ai.md`, `docs/ai-agents.md`, `docs/ai-evals.md`; testing in
 `docs/testing.md`, `docs/testing-guide.md`, `docs/testing-e2e.md`, `docs/testing-assertions.md`,
 `docs/testing-browser.md`, `docs/testing-acceptance.md` (feature/scenario/step, `--reporter`),
 `docs/testing-quick-reference.md`; subfolders
@@ -129,7 +132,7 @@ None of these shows in the code you write.
 | An `@sdbql{}` block returns an `"Error: …"` **string** on a bad query; an unknown function matches nothing | Prove every query in a spec with `.all` |
 | `permit` drops a nested container declared `true` | Spell the shape: `{"days": [{"hour": true}]}` |
 | A repeated field without `[]` (`name="tags"`) sends one value | `name="tags[]"` |
-| `<%= attr(x) %>` escapes twice | `<%= x %>`; keep `attr()` for `<%- %>` |
+| `<%= attr(x) + suffix %>` escapes the combined string again | Use `<%= x + suffix %>` or `<%= attr(x + suffix) %>` inside quotes |
 | A `<form>` directly in a `<tr>` is hoisted out by the browser and never submits — specs still pass | Cards, not table rows, for editable lists |
 | `halt`, `forbidden()` and a `find` miss **raise**: a surrounding `rescue` swallows them and the request goes on | Keep them outside `rescue` |
 | `HTTP.*_json` raise on non-2xx | `HTTP.request`, then read `response["status"]` |

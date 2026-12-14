@@ -95,9 +95,6 @@ request fails and the visitor gets the generic production error page with
 status `500` (the breakpoint is kept out of the error log). Under `--dev` the
 debug page answers `200`.
 
-The VM does not compile `debug()`; a handler that calls it runs on the
-tree-walker instead, with the same result.
-
 > The builtin was once named `break()`. It was renamed because `break` is now a
 > loop keyword.
 
@@ -223,8 +220,7 @@ dap.configurations.soli = vim.list_extend(dap.configurations.soli or {}, {
 **For now:**
 
 - Native kernels (typed functions compiled to machine code) are off while
-  debugging: no debugger stops inside machine code. Specs run on the
-  tree-walker.
+  debugging: no debugger stops inside machine code.
 - An outer frame's Locals are as they were at its last statement, the call
   it is waiting on.
 - On Windows the program's output is not captured, and can disturb the
@@ -268,6 +264,10 @@ and *replay* POSTs also require a same-origin `Origin`/`Referer`, and the jobs
 dashboard is credential-free only from a loopback peer with a local `Host`.
 
 ## The query log
+
+Start `soli serve . --dev`, visit the page, then run `soli perf --route /orders` from the app root. Omit the route for the latest request or specify a handler such as `orders#index`. Soli reads the dev buffer without replaying requests. Phase timings can overlap. Nested views count once. Save a sample with `soli perf --route /orders --json > before.json`. After the next visit use `soli perf --route /orders --compare before.json --ci`. The file must match the HTTP method, path and status. CI fails on HTTP errors, N+1 groups, possible redundant reads or an increased query count. Timing changes are informational. Reports contain the request path and omit statements and binds.
+
+The DB panel numbers queries from 1. `overlapping_reads` in the agent request detail lists these positions for matching `SELECT` or `FOR` reads with equal binds, or plain SoliDB collection scans with different numeric limits. A write or unrecognized statement ends the comparison. Review ordering, connections and freshness before reusing a result. The diagnostic never combines queries or changes the N+1 test gate.
 
 Under `--dev`, every query a request runs through the Model layer is captured
 into a per-request stack. `dev_queries()` returns it.
@@ -354,7 +354,7 @@ click to zoom, double-click to reset.
 | view / partial | green | each `render(...)` / `render_partial(...)` |
 | db | purple | each query (name = first 80 chars) |
 | http | pink | each outbound `HTTP.*` call |
-| fn | slate | every Soli function call, on the VM and the tree-walker alike |
+| fn | slate | every Soli function call |
 
 X is request time in microseconds from request start; Y is stack depth, parents
 above children. Reading it:
@@ -385,8 +385,7 @@ Up to 64 KB it is inlined in the link; above that the link points at
 trace from the same ring buffer the requests panel reads (404 once the request
 has aged out).
 
-`fn` spans come from both engines: an action the VM runs shows its own
-functions, methods and blocks, as a tree-walked one does. A typed numeric
+`fn` spans show an action's own functions, methods and blocks. A typed numeric
 function compiled to a native kernel opens no frame, so its time stays in its
 caller's span.
 
@@ -426,9 +425,9 @@ On a script the flags may come before or after its name (`soli app.sl
 
 How it works, and what that means for reading it:
 
-- **Wall time, both engines.** A sampler thread ticks `--profile-hz` times a
-  second; the engine charges the ticks to the Soli stack it is in at its next
-  function entry or exit, tree-walker statement or VM loop check. A script
+- **Wall time.** A sampler thread ticks `--profile-hz` times a
+  second; the VM charges the ticks to the Soli stack it is in at its next
+  function entry or exit, or loop check. A script
   waiting on the database or the network shows that wait, charged to the
   function that made the call.
 - **Safepoint bias.** Time lands where the engine next checks, not at the
@@ -465,6 +464,8 @@ and the same frames. It counts what was allocated, not what is still alive: a
 function that builds and drops a large string each call ranks high even though
 it holds nothing. `<main>`'s own bytes include loading the program (parsing,
 the builtins). `--profile-hz` does not apply.
+
+To compare two versions, run `soli import.sl --profile=alloc` with the same input and compare `self KB` for the function that runs the loop. For example, the VM passes arguments to `xs.count(8)` and `xs.slice(1, 4)` without building a temporary argument list. The slice still allocates its result. Fewer allocated bytes can reduce CPU time while resident memory stays flat.
 
 With no `--profile`, the hooks cost one relaxed atomic load per call and per
 statement, plus one per allocation, and `soli serve` never turns them on.

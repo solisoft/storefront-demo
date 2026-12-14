@@ -27,6 +27,8 @@ A few details worth knowing:
   the mode editor integrations should use to run a "format on save" or
   "format selection" command.
 
+`soli fmt` stages changes in the target directory, then replaces the file. The directory must be writable. A symbolic link keeps pointing to the formatted target. On Unix, the formatter refuses to split hard links or change ownership. Use `--stdin` to obtain the output separately.
+
 ## Style
 
 | Rule | Detail |
@@ -46,7 +48,8 @@ A few details worth knowing:
 | Raw strings | `""" … """` and `r"…"` are copied from source verbatim — never re-escaped |
 | Escapes | A `"…"` literal written with `\u`, `\e` or `\0` is kept as written; elsewhere, control and invisible characters (NBSP, zero-width, bidi) are written as `\e`, `\0` or `\u{…}`, never as raw bytes |
 | `begin`/`rescue` | Canonicalized to the `try`/`catch` synonym |
-| Nil comparisons | `x == nil` becomes `x.nil?` and `x != nil` becomes `!x.nil?` (`null` alike) — never `.present?`, which is false for `""` and `[]`. An operator expression is left as written: `a + b == nil` stays, `(a + b) != nil` becomes `!(a + b).nil?` |
+| Parameter annotations | Explicit `: Any` is preserved. An unannotated parameter stays unannotated. |
+| Nil comparisons | Comparisons with `nil` or `null` keep their operator. A hash can define its own `nil?` key, so `h.nil?` can differ from `h == nil`. |
 
 An early return gets breathing room from the body below it, while a run of
 guards stays grouped as one paragraph:

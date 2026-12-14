@@ -1,6 +1,6 @@
 # Configuration
 
-Soli loads environment variables from the process, then from `.env`, and finally from `.env.{APP_ENV}` when `APP_ENV` is set. Environment-specific files override `.env`, except variables listed in `SOLI_PROTECT_ENV`.
+Soli loads environment variables from the process, then from the [systemd credentials](#secrets-as-systemd-credentials) it was given, then from `.env`, and finally from `.env.{APP_ENV}` when `APP_ENV` is set. Environment-specific files override `.env`, except variables listed in `SOLI_PROTECT_ENV`.
 
 ```bash
 # .env
@@ -12,6 +12,28 @@ SOLIDB_DATABASE=myapp_development
 Keys must match `[A-Za-z_][A-Za-z0-9_]*`. Values cannot contain `\0`, `\r`, or `\n` — entries with control characters are skipped at load time with a warning on stderr. This avoids HTTP-header-split / log-injection vectors when an env value flows downstream into responses or structured logs.
 
 The files are read from the app folder passed to `soli serve`. When serving a bundle (`soli serve app.soli`) or running a standalone executable (`soli build --standalone`), they are read from the directory containing the `.soli` file / the executable — dotfiles are never included in a bundle, so ship the `.env` alongside the artifact.
+
+### Secrets as systemd credentials
+
+A supervisor that keeps secrets out of the environment hands each one to the process as a file in `$CREDENTIALS_DIRECTORY`: systemd's `LoadCredential=` / `SetCredential=`, and soli-one's `one secret` (`one deploy --secret NAME`). Such a file is readable by the service alone, and appears neither in the unit nor in `/proc/<pid>/environ`.
+
+When `CREDENTIALS_DIRECTORY` is set, every credential whose name is a variable name becomes that variable, unless the process environment already has it — so a credential named `SOLIDB_PASSWORD` configures the database like the `.env` line would, with no wrapper script. Every command that reads the app's `.env` reads them first: `soli serve`, `soli db:migrate`, `soli db:seed` and the other `db:*` commands.
+
+```ini
+# a systemd unit
+[Service]
+LoadCredential=SOLIDB_PASSWORD:/etc/myapp/solidb-password
+LoadCredential=SOLI_ENCRYPTION_KEY:/etc/myapp/encryption-key
+ExecStart=/usr/bin/soli serve /srv/myapp --port 3000
+```
+
+```bash
+# soli-one: sealed once in the cluster, delivered to every instance
+printf %s "$PASSWORD" | one secret put SOLIDB_PASSWORD
+one deploy . --name myapp --domain myapp.example --secret SOLIDB_PASSWORD -- soli serve . --port '$PORT'
+```
+
+The value is the file's content without its one trailing newline. A credential whose name is not a variable name (`tls.pem`, `cluster-key`) is a file and is left alone; one over 64 KiB, not UTF-8, or holding a NUL, CR or LF inside is skipped with a warning on stderr.
 
 ## Application Environment
 
@@ -28,9 +50,9 @@ The files are read from the app folder passed to `soli serve`. When serving a bu
 | Variable | Purpose | Default |
 |----------|---------|---------|
 | `SOLI_HOST` | IP address the server binds to. Set `127.0.0.1` to keep a dev server off the LAN (only local processes can connect); the default listens on all interfaces. An invalid value is a startup error. [File mode](static-server.md) defaults to `127.0.0.1` instead. | `0.0.0.0` |
-| `SOLI_WORKERS` | Number of request-handling worker threads. Each worker is an interpreter of its own (its own classes, environments and builtins; the parsed code is shared), so this is the primary lever on baseline RSS. Defaults to the number of CPU cores; when `APP_ENV=production` (or `prod`) and this is unset, defaults to **2** so a many-core box does not open one interpreter per core. Set explicitly (or pass `--workers N`) to opt into more throughput. | CPU cores; **2** in production |
-| `SOLI_COROUTINES` | **Experimental.** `1` runs each request on a coroutine of its own, so a request waiting on an outbound HTTP call (`HTTP.get`, `get_json`, `request`, `HTTP.stream`, …) or a SoliDB query hands its worker over to other requests instead of holding it. Soli code does not change. The call still blocks — the request does not suspend — inside a transaction, a `grouped` block, a render, or a `stream` block; the SQL adapters (Postgres, MySQL, SQLite) still block their worker. The worker's SoliDB traffic moves to the server's shared runtime (as with `SOLI_DB_SHARED_REACTOR=1`). A route runs on a coroutine only once it has waited: until then its requests run directly on the worker and cost nothing more (routes are grouped by method and path, ids masked). Ignored under `--dev`. Requests on one worker interleave at those waits, so two of them can see each other's writes to class static fields in between (request state — session, cookies, `params`, the transaction — stays each request's own). | off |
-| `SOLI_WORKER_CONCURRENCY` | With `SOLI_COROUTINES=1`: how many requests one worker runs at once, waiting ones included. A worker at the cap takes no new request until one finishes. | `32` |
+| `SOLI_WORKERS` | Number of request-handling worker threads. Each worker is an interpreter of its own (its own classes, environments and builtins; the parsed code is shared), so this is the primary lever on baseline RSS. Defaults to the number of CPU cores; when `APP_ENV=production` (or `prod`) and this is unset, defaults to **2** so a many-core box does not open one interpreter per core. Set explicitly (or pass `--workers N`) to opt into more throughput. A plain folder served by `soli serve` (no app) defaults to **1**. | CPU cores; **2** in production; **1** for a plain folder |
+| `SOLI_COROUTINES` | On by default in production (`0` / `false` / `off` / `no` disables). Runs waiting requests on stackful coroutines so a request waiting on outbound HTTP (`HTTP.*`, `SOAP.call`), `S3`, `llm_generate` / `embed`, `Fcm` / `Apns`, `sleep()`, or a SoliDB query hands its worker over to other requests instead of holding it. Soli code does not change (no `async`/`await`). The call still blocks — the request does not suspend — inside a transaction, a `grouped` block, a render, or a `stream` block; the SQL adapters (Postgres, MySQL, SQLite) still block their worker. The worker's SoliDB traffic moves to the server's shared runtime (as with `SOLI_DB_SHARED_REACTOR=1`). A route runs on a coroutine only once it has waited: until then its requests run directly on the worker and cost nothing more (routes are grouped by method and path, ids masked). Ignored under `--dev`. Requests on one worker interleave at those waits, so two of them can see each other's writes to class static fields in between (request state — session, cookies, `params`, the transaction — stays each request's own). | on (prod) |
+| `SOLI_WORKER_CONCURRENCY` | How many requests one production worker runs concurrently on coroutines, waiting ones included. A worker at the cap takes no new request until one finishes. | `32` |
 | `SOLI_DEFAULT_LOCALE` | The locale a request starts from when nothing else decides, and the one a translation lookup falls back to when the active locale has no entry. The resolution order per request is session `locale`, then a `locale` cookie, then `Accept-Language` matched against the locales in `config/locales/`, then this. | `en` |
 | `SOLI_WS_WORKERS` | Worker threads reserved exclusively for realtime (WebSocket/LiveView) events, so a burst of them can't starve HTTP and a slow handler can't delay presence/broadcasts. The reservation costs a whole HTTP worker, so by default it only applies once the pool has **4 or more** workers; below that every worker drains both channels and realtime shares the pool. Set it explicitly to force the split at any size (`1` on a 2-worker pool leaves 1 HTTP worker), or `0` to disable it entirely. Always clamped so at least one HTTP worker remains. The startup line reports the resulting layout. Each EUI session is pinned to one of the realtime workers (by session id), so its renders always run on the thread that holds its kept subtrees and the application's own per-worker objects. | a quarter of the pool (at least `1`) when workers ≥ 4, else `0` |
 | `SOLI_REALTIME_BUS` | How `Channel.broadcast`, `Model.broadcast`, `Channel.broadcast_all` / `Channel.broadcast_room`, `Channel.sse_broadcast` and the WebSocket handler broadcast actions reach the other instances of the app (and how `soli worker` reaches them). `local` keeps them in the process; `solidb` publishes through the engine-owned `_rt_bus` collection and its changefeed; `solikv` (or `redis`, `valkey`) uses `PUBLISH`/`SUBSCRIBE` on the SoliKV named by `SOLIKV_RESP_HOST`. Any other value is reported at boot and treated as `local`. See [Running more than one instance](websockets.md#running-more-than-one-instance). | `local` |
@@ -201,6 +223,8 @@ scrubbed of secret-bearing values before they reach the log.
 
 ### Slow-request logging (`SOLI_SLOW_REQUEST_MS`)
 
+Only `--dev` adds HTML markers for the view overlay. Production timing records views, layouts and partials without changing their output, even when slow-request logging is enabled.
+
 `SOLI_LOG=all` prints a block for every request — too noisy to leave on in
 production. `SOLI_SLOW_REQUEST_MS` instead emits the full detail block only
 for requests whose total time (queue wait + handler) crosses the threshold,
@@ -244,7 +268,7 @@ its next query, which is the fresh-connect cost the ping avoids elsewhere.
 ### Keeping memory low
 
 `soli serve` runs a pool of worker **threads** in one process, and each worker
-holds its own interpreter: its classes, environments, compiled bytecode and the
+holds its own interpreter: its classes, environments, action bytecode and the
 full builtin surface (`Rc`-based values can't be shared across threads). So
 baseline RSS scales with the worker count, and — for apps with lots of code or
 large in-memory data (e.g. i18n locale tables) — with the size of that app.
@@ -255,6 +279,19 @@ lambdas each worker builds run that one copy of their body. Each worker used to
 copy every body out of it, and that copy was most of what a worker cost: on a
 180-file app (1.4 MB of `.sl`), a worker went from 16.4 MiB to 7.5 MiB, and the
 process at 8 workers from 175 MiB to 97 MiB.
+
+Workers share the bytecode and parameter metadata for each cached view and
+layout. Each worker still binds its own helpers and request data. Components
+that resolve members on an instance compile against the local class. The
+worker keeps up to 500 compiled entries, including component variants. A
+less recently used entry can be evicted and loaded again on demand. This
+limit counts entries, so large templates still cost more than small ones.
+
+For text and JSON requests, the HTTP server and `req["body"]` share the decoded text until a copy is modified. The parsed JSON in `req["json"]` still takes additional memory. When sizing a worker, measure memory while uploads overlap as well as after they finish.
+
+Workers clear `req`, `params` and `cookies` after the response or streaming block finishes. Suspended actions keep their own bindings. The VM skips its global lookup cache for these names, so even a rarely used route can release its last request body. Storing that body in a long-lived application object still keeps it alive.
+
+After a request with a decoded body or buffer reservation of at least 1 MiB, the worker waits for all its actions to finish. Once idle for 200 ms, it asks the allocator to return unused pages to the OS. This happens once per burst. Compare memory after the same idle interval on each run. Some pages may remain resident.
 
 Within a worker the builtin surface is built **once** and shared as the
 enclosing scope of the interpreter's globals, the template engine's environment
@@ -277,7 +314,7 @@ The levers, cheapest first:
 
 | Lever | Effect |
 |-------|--------|
-| `SOLI_WORKERS=N` | The biggest one — each worker is a full interpreter. With `APP_ENV=production`, the default is already **2** (not one-per-core). Raise it for throughput, or set `1` for a low-traffic service. Note the throughput floor: a worker blocks for the whole of each database round-trip, so a DB-backed route tops out near `workers × (1 / query latency)` — roughly 11k req/s per worker against a loopback SoliDB. Routes that never touch the DB are unaffected (a single worker serves >140k req/s). Outbound HTTP calls block the same way. With `SOLI_COROUTINES=1` a request waiting on either gives its worker to others: on 2 workers an action calling a 500 ms API goes from about 4 req/s to about 115, and one writing then counting SoliDB rows from about 1,400 to about 3,700 (`SOLI_WORKER_CONCURRENCY` × workers in flight); reads that already took microseconds stay as fast. |
+| `SOLI_WORKERS=N` | The biggest one — each worker is a full interpreter. With `APP_ENV=production`, the default is already **2** (not one-per-core). Raise it for throughput, or set `1` for a low-traffic service. Note the throughput floor: without coroutines, a worker blocks for the whole of each database round-trip or outbound HTTP call. With `SOLI_COROUTINES` (on by default in production) a request waiting on either gives its worker to others: on 2 workers an action calling a 500 ms API goes from about 4 req/s to about 115, and one writing then counting SoliDB rows from about 1,400 to about 3,700 (`SOLI_WORKER_CONCURRENCY` × workers in flight); pure-CPU routes stay on the direct fast path (>140k req/s). |
 | `SOLI_JOB_WORKERS=1` (or `0`) | The job worker pool is a second set of full interpreters. It defaults to `1`; `0` disables the job engine in this process (run `soli jobs` separately). |
 | `SOLI_JOB_VIEW_HELPERS=0` | Drops view helpers (incl. i18n locale tables) from every job interpreter when jobs don't render helper-using templates. |
 | Slim Cargo features | Build only the subsystems you need (see below). Omitting SQL clients and PASETO shrinks the binary and the code pages mapped into every worker. |
@@ -292,7 +329,6 @@ The levers, cheapest first:
 |---------|---------|------------------|
 | `embedding` | on | Vector / embedding helpers |
 | `llm` | on | `llm_generate` (OpenAI-compatible chat) |
-| `codegraph` | on | `soli graph build` on non-Soli repos (tree-sitter + grammars) |
 | `paseto` | on | `Paseto` class (`pasetors` crate) |
 | `postgres` | on | PostgreSQL document adapter + client pool |
 | `mysql` | on | MySQL / MariaDB document adapter + client pool |
@@ -306,29 +342,38 @@ The levers, cheapest first:
 | `eui` | on | EUI components — `router_eui`, `eui_capabilities`, `eui_stats` and the `/_eui` session endpoint (`eui-proto`, `blake3`, `ring`) |
 | `sql` | off | Alias for `postgres` + `mysql` + `sqlite` |
 | `solidb-driver` | on | Native SoliDB TCP driver (MessagePack over TCP, one connection per worker). Compiled in and used by default; `SOLI_DB_DRIVER=0` keeps a server on HTTP |
-| `native` | on | [Native kernels](native-kernels.md): typed numeric functions compiled to machine code (Cranelift). Off, every function runs on the interpreter or the VM |
+| `native` | on | [Native kernels](native-kernels.md): typed numeric functions compiled to machine code (Cranelift). Off, every function runs on the bytecode VM |
 | `eui-desktop` | off | `soli desktop build --eui` — the native EUI window (`eui-client`, winit, wgpu) |
+| `core` | off | Slim production profile (`solidb-driver`, `native`): VM, Cranelift JIT, HTTP server + coroutines, templates, ORM, SoliDB, and `soli test` — omitting EUI/Wasmtime, PDF, Office, AI, SQL, Mail, S3, LSP, SSH, ES, and PASETO |
+| `web` | off | Web production profile (`core`, `sql`, `mail`, `cloud`, `paseto`): adds Postgres/MySQL/SQLite, Mailer, S3, and PASETO while still omitting PDF, Office, AI, EUI/Wasmtime, LSP, SSH, and ES |
 | `full` | off | Alias for the default set (it used to add `solidb-driver`, which is now in it) |
+
+Published release binaries ship with the default (`full`) feature set. To build a slimmer `core` or `web` production binary from source:
+
+```bash
+cargo build --profile dist --locked --no-default-features --features core
+cargo build --profile dist --locked --no-default-features --features web
+```
 
 SoliDB (HTTP) and the rest of the runtime always stay linked. A SoliDB-only install without PASETO or SQL clients:
 
 ```bash
 cargo install --path . --locked --no-default-features \
-  --features embedding,llm,codegraph
+  --features embedding,llm
 ```
 
 Postgres only (no MySQL or SQLite client, no PASETO):
 
 ```bash
 cargo install --path . --locked --no-default-features \
-  --features embedding,llm,codegraph,postgres
+  --features embedding,llm,postgres
 ```
 
 SQLite only — the client is compiled in, so the host needs no `libsqlite3`:
 
 ```bash
 cargo install --path . --locked --no-default-features \
-  --features embedding,llm,codegraph,sqlite
+  --features embedding,llm,sqlite
 ```
 
 A packaged application is the case these six exist for. `soli desktop
@@ -580,35 +625,28 @@ Read by the [`ES` class](builtins.md#es-class), per application; `ES.configure` 
 
 ## Script Engine
 
-`soli script.sl`, `soli -e "…"` and executables from `soli build tool.sl` run on the bytecode VM —
-the engine `soli serve` uses in production — unless the script needs the tree-walking interpreter.
-That is decided from the source before the first line runs. The interpreter takes a script that
-uses the model DSL in a class body (`validates`, `has_many`, `before_save`, `state_machine`, …) or
-`subscribe` with a block; one that reads a builtin with no parameter without parentheses
-(`x = session_id`: the interpreter calls it, the VM would hand over the function); and one the VM
-cannot compile. `subscribe` counts wherever it appears, even where the script defines one itself
-(a `def subscribe(topic)`), since the same name may be the builtin elsewhere in the script. A bare
-`clock`, which both engines call, stays on the VM. `soli test`, the REPL and `soli serve --dev`
-always use the interpreter. See [Running Soli Code](soli-language.md#running-soli-code).
+`soli script.sl`, `soli -e "…"`, `soli test` and executables from `soli build tool.sl` run on the
+bytecode VM, the engine `soli serve` uses. A script the VM cannot compile stops with the compile
+error before its first line runs. The tree-walking interpreter that used to take such scripts (and
+`--tree`) was removed in 3.2. See [Running Soli Code](soli-language.md#running-soli-code).
 
 | Variable / flag | Purpose | Default |
 |-----------------|---------|---------|
-| `--tree` | Run the script on the tree-walking interpreter: `soli --tree script.sl`. | unset |
-| `--vm` | Run it on the VM with no fallback. A script that needs the interpreter stops with an error where the VM cannot go on, and a builtin of no parameter read without `()` stays a function. | unset |
-| `SOLI_ENGINE` | `tree` (or `interpreter`), `vm` or `auto`: the engine `soli script.sl` and `soli -e` use when no flag is given. A flag wins; any other value means `auto`. An executable from `soli build` keeps the engine it was built with (`soli build tool.sl --tree` or `--vm`; `auto` by default) and ignores it. | `auto` |
-| `SOLI_ENGINE_LOG` | `1` prints to stderr which engine runs a script and why — `engine: vm`, `` engine: tree-walker — the script uses a class-body `validates` ``, `` engine: tree-walker — the script calls `session_id` without parentheses `` — when the choice is automatic (a forced engine prints nothing). Under `soli serve` it logs each action or middleware demoted from the VM to the interpreter (see [Observability](observability.md)), and, once each, the views, partials, components and layouts the interpreter renders and the view helpers it runs, with the reason (see [Views](views.md#which-engine-renders-a-view)). | unset |
-| `SOLI_VM_VIEWS` | `0` / `off` renders every view on the tree-walking interpreter instead of compiling it to the VM (production only; `--dev` always uses the interpreter). See [Views](views.md#which-engine-renders-a-view). | on |
-| `SOLI_VM_VIEWS_CHECK` | A file path: each compiled view is also rendered on the interpreter, whose output is served, and every view whose two renders differ is appended to the file. A diagnostic; it doubles a render's cost. | unset |
+| `--vm` | Run the script on the VM, with the script's typed numeric functions as native kernels: the default, named. | unset |
+| `--tree` | Accepted, for scripts that still pass it: it prints that the tree-walking interpreter was removed, and runs on the VM. | unset |
+| `SOLI_ENGINE` | `vm` or `auto` (the same since 3.2); `tree` prints that the tree-walking interpreter was removed, and runs on the VM. | `auto` |
+| `SOLI_ENGINE_LOG` | `1` prints to stderr which engine runs a script (`engine: vm`). | unset |
+| `SOLI_LAZY_BUILTINS` | `0` / `off` / `false` registers every optional builtin module (PDF, S3, SAML, Markdown, UUID, …) in every interpreter and worker up front. By default a module is registered on a thread the first time one of its names is looked up, which saved about 0.4–0.8 MB per worker on a `soli new` app. | on |
 
 ## Native Kernels
 
-Scripts (`soli script.sl`, `--tree`, `--vm`, `soli -e`, executables from `soli build tool.sl`) compile
+Scripts (`soli script.sl`, `--vm`, `soli -e`, executables from `soli build tool.sl`) compile
 their typed numeric top-level functions to machine code when they load. See
 [Native Kernels](native-kernels.md).
 
 | Variable / flag | Purpose | Default |
 |-----------------|---------|---------|
-| `SOLI_NATIVE` | `0`, `off`, `false` or `no` turns native kernels off: every function runs on the tree-walker or the VM. | on |
+| `SOLI_NATIVE` | `0`, `off`, `false` or `no` turns native kernels off: every function runs on the VM. | on |
 | `--no-native` | The same, as a CLI flag: `soli --no-native script.sl`. | unset |
 | `SOLI_NATIVE_LOG` | `1` prints to stderr which functions were compiled, which were refused and why, and the first decline of each kernel. `2` also prints each kernel's Cranelift IR. | `0` |
 

@@ -83,6 +83,8 @@ class MyClass end
 | `smell/unreachable-code` | code after `return` |
 | `smell/empty-catch` | a `catch` that swallows the error silently |
 | `smell/duplicate-methods` | two methods of one class sharing a name — an instance `def kind_label` and a `static def kind_label` are distinct and pass |
+| `smell/impure-domain` | a `ValueObject`, `DomainEvent` or `DomainError` subclass, or an `invariant` of any class, reaches I/O: the database (`db`, `@sdbql`, `Invoice.find`…), `HTTP`, mail, `getenv`, `File`, the clock (`DateTime.now`), randomness (`uuid_v4`, `Crypto.random_*`), jobs, `broadcast`, `adapter`. Pass the value as a parameter, or go through a port |
+| `smell/slice-coupling` | a feature slice (`app/features/<context>/<slice>/`) names a class another slice declares (use case, controller, local service), by name or in a string; move it into the context or publish an event. `[slices]` in `soli.toml` lists the exceptions (`"billing/refund" = ["billing/pay_invoice"]`). Without the table nothing is checked |
 | `smell/context-boundary` | code in a bounded context (a top-level `module`) uses another context that `[contexts]` in `soli.toml` does not let it use — a qualified name or a string naming its class; `"Billing:events"` allows only Billing's domain events. Without the table nothing is checked |
 | `smell/unimplemented-interface` | a class of an app `implements` an interface but lacks one of its methods, or has it with a parameter count the interface's calls cannot use; or it extends an `abstract class` without defining one of its `abstract def`s. Methods count from superclasses and included modules; a chain that leaves the app (`< Model`) is not judged. `soli serve` refuses to boot on it too |
 | `smell/duplicate-global` | two files of an app declaring the same top-level class, module, `def` or `const`: the one loaded last would replace the other, so `soli serve` refuses to boot on it too. Controllers' top-level `def`s (function-style actions) are exempt |
@@ -444,7 +446,7 @@ How much `soli check` reports is set per file, per run or per project:
 | Level | Reports |
 |---|---|
 | `off` | nothing — the file is not checked |
-| `loose` | only what certainly fails at run time: an undefined name or type (`E0301`–`E0303`), an unknown member (`E0304`), calling what is not a function (`E0402`), a wrong number of arguments (`E0403`) |
+| `loose` | only what certainly fails at run time: an undefined name or type (`E0301`–`E0303`), an unknown member (`E0304`), calling what is not a function (`E0402`), a wrong number of arguments (`E0403`), invalid argument labels (`E0405`) |
 | `standard` | everything the checker knows — the default |
 | `strict` | `standard`, and every parameter and return type must be written (`E0404`) |
 
@@ -515,6 +517,18 @@ application's environment, and calling one of them there is a 500 ("Cannot
 call non-function value"), so `soli check` reports it. Use the methods
 (`DateTime.from_unix(ts).format("%Y")`, `text.substring(0, 3)`).
 
+### Calls, mutations and strict control flow
+
+For a known source signature, positional and named arguments use the same declared types. Labels can skip defaults. Unknown labels and missing required arguments report `E0405`. Strict mode also rejects duplicate bindings. Dynamic calls still rely on runtime binding.
+
+Declared arrays check `push`, `insert`, `unshift` and `concat`. Use positional arguments for array mutations. `push` takes one value and `insert` takes an index and at least one value. The element type also applies to `<<`, `+`, `+=` and spreads in typed array literals. Declared hashes check keys and values on indexed writes. Direct local aliases retain these checks. Inferred literals remain flexible. Passing a value through `Any` or an untyped function can lose the contract.
+
+Strict mode checks both results of a final `if` or `unless`. A missing branch yields nil. Guard a nullable local before accessing it, for example with `return "" if s.nil?`. A nullable call result needs the same check. Safe navigation such as `s&.upcase` can still yield nil. Use a nullable return type or provide a fallback. A guard like `s != nil && s.upcase == "A"` protects the right operand. Reassigning the variable on any continuing path invalidates that guard.
+
+A negated nil test reverses which branch is safe. For example, `!s.nil? && s.upcase == "A"` checks the value before calling `upcase`. With `||` instead, the call can run on nil and strict mode reports `E0406`.
+
+Strict mode can prove some literal lookup failures. For example, an immediate read of `labels[3]` after `let labels: String[] = ["a"]` reports `E0502`. If a function only returns `row["cost"]` as a non-nullable value, passing a literal hash with only a price key reports `E0406`. Dynamic keys, later mutations and arbitrary control flow still need runtime checks.
+
 ### What it does not report
 
 `soli check` is a gate you can trust only if it does not cry wolf, so code that
@@ -532,8 +546,7 @@ runs is not refused for being Soli:
   the next `helper()` fails. Rename the local, or write `let helper = 5` to
   shadow it. Inside a function, a builtin's name is an ordinary local.
 - **`T?` takes `nil`.** `def f(x: Int?)` accepts `f(nil)` and `f(2)`, and
-  `x = nil` or `return nil` into an `Int?` slot is fine. A value read from it
-  is used as the `T` (there is no narrowing after `x.nil?` yet).
+  `x = nil` or `return nil` into an `Int?` slot is fine. Standard mode permits reads as `T`. Strict mode checks direct uses as described above.
 - **A union takes any of its members.** `def f(x: Int | String)` accepts
   `f(1)` and `f("a")`, refuses `f(1.5)`; a union *value* goes only where every
   member fits (`let n: Int = int_or_string` is refused). A value read from a
@@ -582,3 +595,107 @@ require('lspconfig').soli.setup({
 - [`editor-integration.md`](editor-integration.md) — full editor setup
 - [`formatting.md`](formatting.md) — `soli fmt`
 - Rendered page: `/docs/development-tools/linting`
+
+## Quality checks for a project
+
+Run `soli quality` at the project root. It checks types without views, service
+contracts, domain dependencies, duplicate code and complexity in `app/`
+(or `src/` when there is no `app/`). It exits with status 1 on a violation.
+Use `soli quality --ci` to also run browser tests and any configured HTTP budget.
+
+### Service contracts
+
+```soli
+struct CreateOrder
+  customer_id: String
+  amount: Float
+  currency: String = "EUR"
+  notes: String?
+end
+
+order = CreateOrder.from_json('{"customer_id":"C1","amount":42}')
+print(JSON.stringify(order))
+print(JSON.stringify(CreateOrder.schema()))
+```
+
+A struct is a frozen value object. Construction checks every field, including
+defaults, and rejects unknown fields. Use String, Bool, Int and Float. Float
+also accepts integers. A trailing `?` permits null and omission.
+`schema()` returns an object schema suitable for OpenAPI 3.1.
+Run `soli quality --baseline` to write `soli-contracts.json`. Review and commit
+this file. Subsequent quality checks flag removals and any change to field names,
+types or required status, including optional additions to an existing contract.
+New contracts are allowed. Default values themselves are outside the comparison.
+
+### Domain and code checks
+
+```toml
+[contexts]
+Orders = ["Billing:events"]
+Billing = []
+
+[architecture]
+strict = true
+allow_cycles = false
+
+[quality]
+min_duplicate_statements = 6
+max_complexity = 15
+browser_path = "tests/browser"
+browsers = ["chromium"]
+```
+
+- `soli lint --architecture` enforces the context map. Strict mode requires
+  an entry for each top-level module. Outside modules the map does not apply.
+- `soli graph --domains` prints JSON edges from qualified names and strings
+  naming known classes. `soli lint --cycles` checks these edges even when
+  `allow_cycles` disables the cycle check in quality and architecture runs.
+- `soli lint --duplicates` compares whole function and method bodies and runs of
+  consecutive statements. It normalizes local and parameter names in the syntax
+  tree, keeping literals and member names. The default minimum is six statements.
+- `soli lint --complexity` starts each function or method at one and adds one
+  for each if, unless, case, while, for and try. The default limit is 15.
+
+### Browser tests in CI
+
+Prepare the project's test database and `.env.test` as for `soli test`.
+The CI command requires a nonempty browser directory containing `*_spec.sl`.
+For each configured browser it runs the equivalent of
+
+```bash
+soli test tests/browser --browser=chromium --strict --max-pending 0 --require-assertions --no-coverage --reporter=html
+```
+
+Missing tests, pending tests, failures and tests without assertions fail the job.
+Playwright, Firefox and WebKit use the optional [browser backend](/docs/testing-browser).
+Run ordinary unit tests separately.
+
+### HTTP budgets
+
+Start a dedicated local server on a fixed dataset. Set limits from repeated
+measurements on the same runner. These values are examples for one endpoint.
+
+```toml
+[performance]
+url = "http://127.0.0.1:5011/orders"
+samples = 3000
+max_p95_ms = 150
+max_p99_ms = 400
+max_rss_mb = 256
+max_cpu_percent = 80
+max_regression_percent = 10
+# max_queries = 15
+```
+
+`soli bench --baseline` writes `soli-bench.json`. Use `soli bench --check`
+or `soli quality --ci` to enforce limits. Only the relative p95 and p99 limits
+need a baseline, with the same URL and sample count. One warm-up GET precedes
+1–10000 sequential GETs (default 100). Timings include the response body.
+The probe accepts HTTP on IPv4 loopback, refuses redirects and fails on non-2xx
+responses. Query limits require the test server's `x-soli-test-query-count`
+header on every response.
+
+For RSS or CPU limits, export `SOLI_BENCH_PID` with the Linux server PID.
+RSS is the largest sample taken after a request, in MiB. CPU is the process
+average over the run, with 100% representing one full core. Increase the sample
+count if the run spans fewer than ten scheduler ticks. Child processes are excluded.

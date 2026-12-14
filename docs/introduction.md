@@ -114,6 +114,7 @@ Your app is now running at `http://localhost:5011`. No `npm install` needed to g
 my_app/
 ├── app/
 │   ├── controllers/       # Request handlers
+│   ├── features/           # One folder per use case (optional)
 │   ├── jobs/               # Background jobs
 │   ├── middleware/         # Request interceptors
 │   ├── views/              # HTML templates (.html.slv)
@@ -127,6 +128,129 @@ my_app/
 │   └── css/                # Compiled CSS output (committed; no npm needed)
 └── soli.toml               # Project manifest
 ```
+
+### Feature slices
+
+The full guide: [Vertical Slices](/docs/core-concepts/vertical-slices).
+
+`app/features/` holds one folder per use case, with every file it needs side
+by side: its models and value objects, the service that carries it out, its
+controller, its job, its subscribers and its spec. The server loads each file
+by its name, as it does elsewhere:
+
+```
+app/features/billing/pay_invoice/
+├── invoice.sl                    # loads with the models
+├── pay_invoice.sl                # a service: loads with the models
+├── pay_invoice_controller.sl     # loads with the controllers
+├── receipt_job.sl                # loads with the jobs
+├── ledger.sl                     # calls subscribe(…): loads with the subscribers
+└── pay_invoice_spec.sl           # never loaded by the server; run by soli test
+```
+
+`soli generate feature billing/pay_invoice` writes a slice to start from:
+the use case (`Billing::PayInvoice.call`), its controller
+(`Billing::PayInvoiceController`, `POST /billing/pay_invoice`) and its spec,
+and adds the route to `config/routes.sl`. Under `soli serve --dev`,
+`/__soli/tests` lists the slices' specs, and a slice's feature page shows its
+files and its routes.
+
+A slice's controller is named by its class, not its folder:
+`Billing::PayInvoiceController` is `billing/pay_invoice`, so
+`config/routes.sl` routes to it with
+`post("/invoices/:id/pay", "billing/pay_invoice#create")`. Its file must
+declare a class ending in `Controller`, or the server refuses to boot.
+
+Its views sit beside it. A view named `billing/pay_invoice/show` is
+`show.html.slv` in the folder of the controller keyed `billing/pay_invoice`
+(or `app/features/billing/pay_invoice/`) before `app/views/billing/pay_invoice/`:
+an action's implicit view, a bare `render("receipt")` and
+`partial("billing/pay_invoice/line")` (`_line.html.slv`) all find the slice's
+files. Layouts stay in `app/views/layouts/`.
+
+A use case with one endpoint can be an `Action`, a controller that declares
+its own route and answers it with `call`:
+
+```soli
+# app/features/billing/pay_invoice/pay_invoice.sl
+module Billing
+  class PayInvoice < Action
+    post "/invoices/:id/pay"
+
+    # POST /invoices/:id/pay
+    def call(req)
+      render_json(PayInvoiceUseCase.call(params["id"]), 201)
+    end
+  end
+end
+```
+
+It is keyed by its class (`billing/pay_invoice#call`), keeps every controller
+feature (hooks, CSRF, `render`), and gets a path helper named after its key
+(`billing_pay_invoice_path({"id": 7})`). `get`, `put`, `patch` and `delete`
+declare the other verbs, one line each. A route that `config/routes.sl` or
+another Action declares too stops the boot, naming both.
+
+Slices stay independent when nothing of one is named by another: what two
+slices need belongs to the context (`app/features/billing/rules.sl`,
+`app/models`) or travels as an event. With a `[slices]` table in `soli.toml`,
+`soli lint` holds the code to it (`smell/slice-coupling`); the table lists the
+exceptions:
+
+```toml
+[slices]
+"billing/refund" = ["billing/pay_invoice"]
+```
+
+`soli test` with no path runs `tests/` and the `*_spec.sl` of `app/features/`;
+`soli test app/features` runs only the slices' specs. The classic folders keep
+working beside it: a slice may extend `ApplicationController` or use any model
+of `app/models/`.
+
+### Ports and adapters
+
+The full guide: [Ports and Adapters](/docs/core-concepts/ports-and-adapters).
+
+A port is an `interface` declared in a bounded context: what the domain needs
+from the outside world, in its own words. An adapter is a class that
+`implements` it.
+
+```soli
+# app/services/billing/payment_gateway.sl
+module Billing
+  interface PaymentGateway
+    def charge(amount: Amount, token: String) -> String
+  end
+end
+```
+
+`config/adapters.sl` binds each port to the block that builds its adapter, and
+`config/adapters/<APP_ENV>.sl` binds a port again for that environment
+(`config/adapters/edge.sl` comes in between on a Cloudflare Worker):
+
+```soli
+# config/adapters.sl
+adapt(Billing::PaymentGateway) do
+  Billing::StripeGateway.new(getenv("STRIPE_SECRET_KEY"))
+end
+
+# config/adapters/test.sl
+adapt(Billing::PaymentGateway) do
+  Billing::FakeGateway.new
+end
+```
+
+The application asks for the port, never for a provider:
+`adapter(Billing::PaymentGateway)` (or `adapter(PaymentGateway)` inside
+`module Billing`). The block runs the first time a worker asks, and what it
+gives must implement the port; the worker keeps it. A spec stands in for one
+adapter for a moment with `with_adapter(Billing::PaymentGateway,
+DecliningGateway.new) do … end` (in `soli test` only).
+
+`soli serve` refuses to boot when the application calls `adapter(X)` for an
+interface that no adapter file of this environment binds. Let an adapter
+translate its provider's errors into the context's own `DomainError`s
+(`CardRefused`), so the domain never sees an HTTP status of Stripe's.
 
 ## Quick Example
 

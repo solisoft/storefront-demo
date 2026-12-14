@@ -9,10 +9,10 @@ server reports its version in `initialize` (`serverInfo`).
 
 | Feature | What you get |
 |---|---|
-| Diagnostics | The lint rules as warnings while you type, and a syntax error as an error at its position. A file under `app/` gets the path-aware rules too (`security/unfiltered-mass-assignment`, `style/redundant-model-import`…), with the names its auto-loaded neighbours declare in scope, as `soli lint` does. A `.slv` template has its `<% %>` code linted, not its HTML: an unclosed tag or an `<% if %>` without its `end` is an error on its line, and a finding covers its whole line. A view's `@post` that nothing rendering it sets is a warning on the `@post` (`view/undefined-ivar`) — see below. |
+| Diagnostics | The lint rules as warnings while you type, a syntax error as an error at its position, and **live gradual type checking** (`soli-check`) on `.sl` files — reporting type mismatches, arity errors, and undefined names across the application while honoring `[check] level = "off" \| "loose" \| "standard" \| "strict"` in `soli.toml` and per-file `# soli: <level>` pragmas. A file under `app/` gets the path-aware rules too (`security/unfiltered-mass-assignment`, `style/redundant-model-import`…), with the names its auto-loaded neighbours and `config/routes.sl` declare in scope, as `soli lint` does. A `.slv` template has its `<% %>` code linted, not its HTML: an unclosed tag or an `<% if %>` without its `end` is an error on its line, and a finding covers its whole line. A view's `@post` that nothing rendering it sets is a warning on the `@post` (`view/undefined-ivar`) — see below. |
 | Hover | On a name declared in the file — at its declaration or at any use — its kind or declared type (`greet : function`). On a name declared elsewhere in the application — `Post` in a controller, a helper in a view, `post.summary` — its signature and the file and line it is in. Either way, the `#` comment lines right above a `def`, a class or a constant come with it — a blank line ends the block. On a common builtin (`print`, `len`, `json_parse`, `HTTP`, `DateTime`…), its signature. |
 | Completion | Keywords, types, the names declared in the file, and the application's classes and functions. After `.` or `@`, the receiver's members — see below. |
-| Go to definition | The declaration of the name under the cursor: in the file first, then anywhere in the application's auto-loaded files (`app/models`, `app/controllers`, `app/services`, `app/policies`, `app/mailers`, `app/middleware`, `app/jobs`, `app/subscribers`, and `app/helpers` from a helper or a view). `Post` in a controller lands on `class Post` in `app/models/post.sl`; `post.summary` on the `def summary` of the class `post` holds. A name declared twice answers with both. |
+| Go to definition | The declaration of the name under the cursor: in the file first, then anywhere in the application's auto-loaded files (`app/models`, `app/controllers`, `app/services`, `app/policies`, `app/mailers`, `app/middleware`, `app/jobs`, `app/subscribers`, `app/features` (its `*_spec.sl` aside), and `app/helpers` from a helper or a view). `Post` in a controller lands on `class Post` in `app/models/post.sl`; `post.summary` on the `def summary` of the class `post` holds. A name declared twice answers with both. |
 | References | A local or a parameter: every use in the file. A name the application declares — a class, a top-level `def`, a helper, a constant, a method or a field — every use across the application: the `.sl` files under `app/`, `config/` and `tests/`, and the `<% %>` code of the `.slv` views. Open buffers are read as the editor has them, unsaved changes included. `#{…}` interpolations count; words in plain strings, comments and template markup do not. |
 | Rename | The same occurrences, in one edit across every file they are in. A new name that is not an identifier is refused, and so is renaming a member two classes declare (`summary` in `Post` and in `Page`): `x.summary` cannot be told apart, so the edit would rewrite the other class's calls too. |
 | Document symbols | An outline of the file's classes, functions and variables. |
@@ -35,11 +35,14 @@ what the receiver is:
 
 | Receiver | Members offered |
 |---|---|
-| A class: `Post.` | Its `static def`s and its `scope("…")`s, inherited ones included, `new`, and — for a model — `Model`'s class methods (`where`, `find_by`, `create`…). |
-| An instance: `post.` after `post = Post.find(id)` (or `Post.new(…)`, `find_by`, `first_by`, `first`, `last`, `create`), or a parameter typed `post: Post` | The class's methods, fields and `has_many` / `has_one` / `belongs_to` relations, inherited ones included, and — for a model — `Model`'s instance methods (`save`, `update`, `errors`…). |
-| `@` or `this.` inside a class | The same, for the enclosing class. |
+| A class: `Post.` (or chained scope `Post.published.`, `Post.where(…).`) | Its `static def`s and its `scope("…")`s, inherited ones included, `new`, and — for a model — `Model`'s class methods (`where`, `find_by`, `create`…). |
+| An instance: `post.` after `let post = Post.find(id)` (or `Post.new(…)`, `find_by`, `first_by`, `first`, `last`, `create`), or a parameter typed `post: Post` | The class's methods, declared fields, schema DSL fields (`column`, `enum_field(:status, Status)`, `value_field(:total, Amount)`, `translate`, `validates`), `state_machine` events (`pay`, `pay!`, `can_pay?`) and snake_case state predicates (`draft?`, `in_review?`), relations (`has_many` / `has_one` / `belongs_to` / `has_and_belongs_to_many` / `has_*_attached`), inherited ones included, and — for a model — `Model`'s instance methods (`save`, `update`, `errors`…). |
+| Chained relations & typed fields: `post.author.`, `post.title.`, `post.comments.` | Follows `belongs_to` / `has_one` (including `class_name:`) to the target instance, `has_many` / `has_and_belongs_to_many` to a chainable query on the target model (`where`, `count`, `create`, scopes…), and typed fields / `column` types up to 8 steps deep. |
+| `@` or `this.` / `self.` inside a class | The same, for the enclosing class. |
 | A literal, or a local assigned one: `"x".`, `[1, 2].`, `{…}.`, `42.` | The built-in methods of a string, an array, a hash, a number. |
-| Anything else (`a.b.`, a local of unknown origin) | Every method name declared in the application, marked *receiver not resolved*. |
+| Anything else (a local of unknown origin) | Every method name declared in the application, marked *receiver not resolved*. |
+
+Named route helpers (`*_path` and `*_url`) declared in `config/routes.sl` via `get("/about", "pages#about", "about")` / `name: "about"`, `resources("posts")` (including nested `resources` and `namespace` / `middleware` / `member` / `collection` / `openapi` blocks) are also indexed globally for completions, hover (showing the HTTP verb, path, and controller action), and go-to-definition. Generated symbols (route helpers and state-machine events/predicates) refuse LSP rename so call sites cannot drift from `routes.sl` or the model DSL.
 
 The application is indexed once, on the first request that needs it, then
 kept current file by file: an open buffer on every change (a buffer that does
@@ -50,8 +53,9 @@ supports watching files — a file changed, added or deleted outside the editor.
 two variables called `count` in two functions count as one name, and across
 the application `post.title` counts for a `title` field even when `post` is a
 hash. A name in a string — `permit(params, {"title": true})`,
-`has_many("comments")` — is not renamed. Member completion follows one step: `post.` is resolved,
-`post.author.` is not.
+`has_many("comments")` — is not renamed. Chained member completion follows typed
+fields, `belongs_to`/`has_one`/`has_many` relations, and model scopes up to 8
+steps deep.
 
 ### Instance variables in views
 

@@ -597,16 +597,19 @@ File and `score_pdf(src)` as a vector PDF.
 score("\\relative c' { c4 d e f | g1 }", {"width": 640})
 ```
 
-When the server is built with EUI, four builtins do the work through `eui-score`, run as a
-WebAssembly module: `eui_score_layout(src, width, layout)`, `eui_score_bands(laid, sp, opts, total)`,
-`eui_score_midi(src, opts)` and `eui_score_pdf(src, title)`. On what both read they draw path for
-path, and write byte for byte, what the Soli engraver does — its golden tests hold the two together,
-but where the native one follows LilyPond: a second voice under `\relative`, and a bar line written
-in one staff — about two hundred times faster: a symphony redraws in a frame rather than a fifth of a
-second. `score()`, `score_midi()` and `score_pdf()` call them when `defined("eui_score_layout")` and
-fall back to Soli otherwise, so the catalogue runs unchanged on either. A source the engraver refuses
-throws the same `score: … (at character N)` message from both. The native engraver reads more:
-what protocol 11 adds (below) is refused by the Soli one, on a server built without EUI.
+When the server is built with EUI (the released binaries are), the builtins do the work through
+eui's engraver, `eui-score`, run as a WebAssembly module: `eui_score_layout(src, width, layout)`,
+`eui_score_bands(laid, sp, opts, total)`, `eui_score_midi(src, opts)`, `eui_score_pdf(src, title)`,
+and `eui_score_parse(src)`, which reads a source back (header, staves, events) for an editor.
+`score()`, `score_midi()`, `score_pdf()` and `score_parse()` call them; the catalogue no longer
+engraves in Soli, and on a server without them it says so. A source the engraver refuses throws
+`score: … (at character N)`.
+
+The module is not part of the Soli binary. An application that names none engraves with the one
+this Soli pins: eui publishes it as a release asset, and Soli downloads it the first time a score
+is engraved, checks it against the sha256 it pins and keeps it in `~/.cache/soli/engraver/`. The
+engraver is eui's, under eui's licence (AGPL 3.0 or a commercial licence), not Soli's MIT one.
+Offline, put the file where the error says, or name a module of your own.
 
 The module is the application's when its `soli.toml` names one, built from eui's `eui-score-server`
 crate at the application's own pin:
@@ -616,14 +619,34 @@ crate at the application's own pin:
 score_wasm = "engraver/eui_score_server.wasm"
 ```
 
-An application that names none engraves with the module this Soli was released with. One that
-names its own takes a fix to the engraver by rebuilding the module and deploying, without waiting
-for a Soli release; a rebuilt module is picked up without a restart. Each server thread runs its
-own instance; a fault inside the engraver answers an error and the next call starts afresh.
+One that names its own takes a fix to the engraver by rebuilding the module and deploying, without
+waiting for a Soli release; a rebuilt module is picked up without a restart. Each server thread runs
+its own instance; a fault inside the engraver answers an error and the next call starts afresh.
 
 A page is a column of bands, each two stacked canvases: the music in its plain ink, and over it
 what `opts["marks"]` lights. Moving the playhead or the selection changes only the second — a few
 paths, not the system's quarter-megabyte. Screen pages are not numbered; A4 pages and the PDF are.
+
+### A score inside a PDF
+
+`score_svg(src, opts)` draws the engraving as one SVG picture, `score_svgs(src, opts)` as the titles
+and then one picture a system — a system of several staves whole, its brace across them. The glyphs
+are paths, `<rect>` and `<path>` in `currentColor`, with no `<text>` and no font, and each picture is
+as tall as its ink. `opts`: `"width"` and `"staff_space"` in pixels (600 and 8), `"fill"`.
+
+`score_pdf_images(src, opts)` hands those pictures to a [PDF template](/docs/builtins/pdf) as images
+with `"flow": true`, so the music sits between paragraphs, as vectors, and a system that does not fit
+starts the next page. Its `"width"` and `"staff_space"` are points (500 and 5, LilyPond's staff);
+`"alt"` describes the first image:
+
+```soli
+src = "\\relative c' { c4 d e c | c d e c | e f g2 }"
+content = [{"type": "paragraph", "value": "The round:"}] + score_pdf_images(src, {"alt": "Frère Jacques"}) + [{"type": "paragraph", "value": "Sing it in four parts."}]
+pdf = PDF.render({"fonts": ["titillium"], "content": content}.to_json, "{}")
+```
+
+`PDF.preview` draws them the same. The first movement of Beethoven's fifth, twelve staves, is fifteen
+pictures on fourteen pages.
 
 ### A score the client engraves
 
@@ -657,6 +680,53 @@ of other kinds — `\new ChordNames` (or `\chords`), `\new DrumStaff` (or `\drum
 — each drawn as LilyPond draws it, by the client, by `score()` and by `<eui-score>`. The view writes
 the same node: a session of 9 or 10 is sent the picture of a source that uses any of this, engraved
 here, as an older one is, and a source of the old subset still goes as itself.
+
+## Formulas
+
+`math(src, opts)` sets a formula written in a subset of LaTeX, without `$`
+delimiters. It answers a `math` node: a client of EUI protocol 12 typesets
+the formula itself from the source, and an older one is sent the same paths
+as a canvas by the server, so every client shows it:
+
+```soli
+math("\\int_0^\\infty e^{-x^2}\\,dx = \\frac{\\sqrt{\\pi}}{2}", {"display": true, "size": 20})
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `display` | `false` | Set as a block: full-size fractions, limits above and below `\sum` and `\lim` |
+| `size` | the node's font size | The em, in px; an older client is sent 16 |
+| `colour` | `text.default` | The ink, a role, so the formula follows the theme |
+
+The engine is eui's `eui-math`, run by the same WebAssembly module as the
+score engraver (Soli's `eui_math(src, opts)` builtin): one pin, one download.
+It typesets with STIX Two Math, by TeX's rules and the font's own `MATH`
+metrics. The subset: letters, digits and operators with TeX's spacing; `x^2`,
+`x_i`, `x_i^2`; `\frac`, `\dfrac`, `\tfrac`, `\binom`; `\sqrt{x}`,
+`\sqrt[3]{x}`; `\sum \prod \int \iint \oint \bigcup \bigcap` with `\limits` /
+`\nolimits`; `\sin \cos \log \lim \max \min` and `\operatorname{…}`; Greek;
+the usual symbols, relations and arrows; `\hat \bar \vec \dot \ddot \tilde`,
+`\overline`, `\underline`; `\left( … \right)` with `( ) [ ] \{ \} | \| \langle
+\rangle` and `.`; `matrix`, `pmatrix`, `bmatrix`, `Bmatrix`, `vmatrix`,
+`Vmatrix` and `cases`; `\text{…}`; `\mathrm \mathit \mathbf \mathbb \mathcal`.
+
+Anything else is refused, never dropped: `math("x + \\foo")` throws
+`math: unknown command \foo (at character 4)`. Macros (`\newcommand`) and
+multi-line environments (`align`) are not in this version. A source is at most
+4 KiB, groups nest at most 32 deep, a matrix is at most 16 × 16.
+
+### A formula inside a PDF
+
+`math_svg(src, opts)` answers `{svg, width, height, depth}`: the formula as
+SVG paths in pt (`size`, default 12), its baseline `height` from the top. A
+PDF template sets it on the baseline of its paragraph or as a block, and stays
+vector.
+
+The node is the formula's ink box and reports its baseline, so a `row`
+aligned on baselines sets a formula in a line of text (EUI 03 §1.5). A
+view can also write it as `{"k": "math", "p": {"src": "…"}}`; `math()`
+checks the source on the server first, so a refusal is thrown and never
+sent.
 
 ## Dev bar
 

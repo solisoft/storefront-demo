@@ -538,20 +538,17 @@ N did not run.
 
 ## Choosing the Engine
 
-Specs run on the tree-walking interpreter; `soli serve` runs actions on the bytecode VM in
-production. `soli test --engine vm` runs the `before_each`, `test` and `after_each` blocks on
-the VM as well (the file itself is loaded by the interpreter, as an application is):
+Specs run on the bytecode VM, the engine `soli serve` uses in development and production: the
+app's files, each spec file and the `before_each`, `test` and `after_each` blocks. The
+tree-walking interpreter was removed in 3.2; `--engine tree` says so and runs on the VM.
 
 ```bash
-soli test                             # the tree-walker
-soli test --engine vm                 # the VM: a second CI step catches what differs
+soli test                             # the bytecode VM
 soli test --strict --engine vm --known-failures tests/vm-known-failures.txt
 ```
 
-A server started by `soli test` uses the VM either way. When an action fails there and
-succeeds on the interpreter, production answers with the interpreter's result and nothing
-shows; under `--strict --engine vm` the request raises in the spec, with the VM's error.
-Doubles, stubs and spies work on both.
+A server started by `soli test` uses the VM too. An action that fails there answers its error,
+as in production; under `--strict` the request raises in the spec, with that error.
 
 `--known-failures FILE` lists the tests allowed to fail, one `file :: describe names test name`
 a line, `#` for comments:
@@ -563,7 +560,7 @@ tests/models/order_spec.sl :: Order totals rounds half up
 
 They count as not run. The list only shrinks: a listed test that passes, or that its file no
 longer has, fails the run until the line is removed. A failing test prints its line. The flag
-works with either engine, and replaces nothing in an application whose suite is green.
+replaces nothing in an application whose suite is green.
 
 ## Coverage Reporting
 
@@ -594,6 +591,24 @@ src/controllers/users.sl     ▓▓▓▓▓▓▓▓▓▓▓▓▓▓░░░
 src/models/user.sl           ▓▓▓▓▓▓▓▓▓▓▓▓▓░░░░░░░░  91.1%
 src/controllers/posts.sl     ▓▓▓▓▓▓░░░░░░░░░░░░░░░  78.5%
 ```
+
+### Route coverage
+
+When the specs call the app (`get("/posts")`, `post(...)`), the report also
+says what share of the app's routes they reached, and names the ones they did
+not — the first ten, every one with `--show-uncovered`:
+
+```
+Route coverage: 87.6% (438/500 routes reached by e2e specs)
+  Not reached:
+    GET /pricing        pages#pricing
+    GET /help/:slug     pages#help_article
+    … and 60 more (--show-uncovered lists them all)
+```
+
+A route counts as reached when a request matched it, whatever it answered (a
+404 from `Post.find` or a redirect to sign-in still reached it). A route is a
+pattern: `GET /posts/:id` is reached by `get("/posts/42")`.
 
 ### What a new app starts with
 
@@ -677,6 +692,8 @@ end)
 ```
 
 ## Running Tests
+
+Overlapping paths run each file once. For example, `soli test tests ./tests/users_spec.sl` counts the users spec once even when both paths select it.
 
 ```bash
 # Run all tests

@@ -49,6 +49,7 @@ Every enqueue helper (`perform_later`, `perform_in`, `perform_at`) takes the sam
 | `queue`       | String | Queue name (defaults to `SOLI_JOBS_DEFAULT_QUEUE`) |
 | `priority`    | Int    | Higher executes first                              |
 | `max_retries` | Int    | Retry budget (defaults to `SOLI_JOBS_MAX_RETRIES`) |
+| `concurrency_key` | String | Jobs sharing it run one at a time ([below](#one-job-at-a-time-per-key)) |
 
 Duration strings accept `seconds`, `minutes`, `hours`, `days`, `weeks` (and the singular/abbreviated forms — `s`, `min`, `hr`, `d`, `wk`). Numeric values are interpreted as seconds.
 
@@ -75,6 +76,8 @@ queue_names = Job.queues();      # queues with non-terminal work
 ```
 
 `Job.cancel` only applies to work that hasn't started (`scheduled`, `pending`, `failed`). A `running` job holds a worker and a lease, so cancelling it raises rather than pretending to stop it.
+
+`Job.cancel` marks waiting work as `cancelled` before removing it. If removal fails, the call raises and the row may remain visible in `Job.list`. Workers skip it and `Job.retry` refuses it. A job already running still cannot be cancelled.
 
 `Job.retry` puts a `failed` or `dead` row back on the queue immediately. It keeps `attempts` and `last_error` so the dashboard still shows why it died. Other states raise.
 
@@ -150,9 +153,17 @@ Cron.update("nightly_report", { "cron_expression": "0 0 4 * * *" });
 Cron.delete("nightly_report");
 ```
 
-`Cron.schedule` is **idempotent**. Calling it twice with the same name updates the existing entry rather than creating a duplicate, so it's safe to call from a boot script. `Cron.update` reads `cron_expression`, `handler`, `args` and `enabled`, and refuses any other field. `Cron.update` and `Cron.delete` take the schedule **name** (the same one you passed to `schedule`). `Cron.delete` returns `true`, and **raises** (`Cron.delete failed: HTTP 404 …`) for a name that does not exist — `Cron.delete(name) rescue false` when it may already be gone. (`Job.cancel` and `Webhook.cancel` return `false` for an unknown id instead.)
+`Cron.schedule` is **idempotent**. Registering the same name twice updates one entry. The scheduler and `Cron.list` read all schedules, including those after the first 500. If enqueueing fails, the occurrence stays due for retry. On SQLite, PostgreSQL and MySQL, disabling a schedule before the worker claims an occurrence prevents it from being queued. Jobs already queued are unaffected.
+
+`Cron.update` accepts `cron_expression` and `handler` as strings, `args` as a hash or array (null clears the payload), and `enabled` as a boolean. Any other field raises. Both `Cron.update` and `Cron.delete` raise for unknown names. Use `Cron.delete(name) rescue false` if the entry may already be gone.
+
+An object passed as `args` replaces the previous payload. On a finite schedule the last occurrence is queued once, then the scheduler disables the entry and clears its next run. Delays outside the supported timestamp range raise before a job or webhook is queued. The `run_at` option on `enqueue` accepts a timestamp and converts it to UTC. The UTC year must be between 0000 and 9999. Passing `run_at` to `enqueue_in` or `enqueue_at` raises because those calls already specify the schedule.
 
 An invalid expression is rejected by `Cron.schedule` / `Cron.update` with an error naming the expected shape — a schedule that could never fire is never stored.
+
+A schedule that fell behind (the app was down, or stopped for a while) runs once for all the occurrences it missed, then resumes at the next one after now: a `Cron.every("2 seconds")` stopped for a day enqueues one job on restart, not 43,200.
+
+Two runs of one schedule never overlap: each fired job carries the [`concurrency_key`](#one-job-at-a-time-per-key) `cron:<name>`, so a run that outlasts the interval makes the next one wait instead of running beside it. A schedule declared, changed or re-enabled in another process (the web process, when `soli jobs` runs the jobs) is picked up at once over SoliDB's changefeed, else within 30 seconds.
 
 ### Convention (declarative)
 
@@ -222,7 +233,7 @@ There is **no** callback URL and **no** required secret any more. `SOLI_JOBS_CAL
 3. Claimed jobs go to the worker pool, where a fully-loaded interpreter (models, services, mailers, templates) calls `WelcomeEmailJob.perform(args)`.
 4. The worker reports the outcome: success marks the row `done`; a raised error, a panic, or a non-2xx webhook response marks it `failed` with the next retry time, or `dead` once the retry budget is spent.
 
-Because claiming is atomic, several `soli serve` **or** `soli jobs` processes can share one database and one queue without ever running the same job twice concurrently. Cron works the same way: the poller claims a due schedule with a compare-and-swap on its `next_run_at`, so exactly one process enqueues each occurrence.
+Because claiming is atomic, several `soli serve` **or** `soli jobs` processes can share one database and one queue: a due job is claimed by one of them. Each claim writes a token of its own into `locked_by`, and the outcome is recorded only while the row still carries it, so a worker that lost its job (below) writes nothing over the one now running it. Cron works the same way: the poller claims a due schedule with a compare-and-swap on its `next_run_at`, so exactly one process enqueues each occurrence.
 
 Job code never runs on a web-server worker, so a slow handler cannot delay request serving.
 
@@ -233,7 +244,8 @@ A job runs under the tenant it was enqueued under: `perform_later` in a request 
 - **Backoff** is exponential from 5 seconds, doubling per attempt, capped at 1 hour, with a small per-job spread so a burst of sibling failures doesn't retry in lockstep.
 - **`attempts` increments at claim time**, not at completion. A worker that dies mid-job therefore counts the lost attempt.
 - **Leases recover crashes.** A `running` row whose `locked_until` has passed is claimable again, so a job whose process was killed is picked up by the next poller instead of being stranded. The poller heartbeats the leases of in-flight jobs each tick, so a long job is not reclaimed while it is still running.
-- **At-least-once semantics.** A job that outlives its lease (longer than `SOLI_JOBS_LEASE_SECS` without a heartbeat, e.g. a hard-frozen process) can be picked up elsewhere. **Write handlers to be idempotent**, and raise `SOLI_JOBS_LEASE_SECS` if your jobs are long-running.
+- **At-least-once semantics.** A job that outlives its lease (longer than `SOLI_JOBS_LEASE_SECS` without a heartbeat, e.g. a hard-frozen process) can be picked up elsewhere, and then runs twice, once in each process. **Write handlers to be idempotent**, and raise `SOLI_JOBS_LEASE_SECS` if your jobs are long-running. When the frozen worker comes back, its result is not recorded: it prints `[jobs] … finished after its lease ran out and another worker took it`, and the row stays with the worker that took it, its lease and its `concurrency_key` included.
+- **`Job.cancel` and `Job.retry` act on the state they read.** A job claimed between the read and the write is left running, and the call raises (`job … is running and cannot be cancelled`) rather than answering that it stopped or re-queued it.
 - **Completed rows are pruned** after `SOLI_JOBS_RETENTION_SECS`; `failed` and `dead` rows are kept for inspection.
 
 ## Standalone worker
@@ -291,6 +303,36 @@ instead: the HTTP runtime reads it, and its `job` runs once at the end with the
 whole text. One worker then serves every other job while answers stream.
 
 `static background: Bool = true` is still accepted for compatibility but has no effect — it described the old opt-out from running jobs on a web worker, which is now the default for every job. It can be removed from your job classes.
+
+## One Job at a Time per Key
+
+With several workers (`SOLI_JOB_WORKERS`, or several `soli jobs` processes on
+one database), two jobs run at the same time. When both rewrite the same rows
+from what they read at their start, the one that started first can finish
+last and write its older result over the newer one. Give such jobs a
+`concurrency_key`: of the jobs sharing a key, one runs at a time.
+
+```soli
+# One refresh of a customer's scores at a time; two customers in parallel.
+Job.enqueue("ScoresRefreshJob", { "customer_id": id }, { "concurrency_key": "scores:#{id}" })
+ScoresRefreshJob.perform_later({ "customer_id": id }, { "concurrency_key": "scores:#{id}" })
+```
+
+- A job claimed while another of its key runs goes back to the queue and is
+  taken again two seconds later. That wait is not counted as an attempt.
+- The key is held by the job running it, not by its worker. A job that
+  finishes, fails or is buried frees the key. So does a worker that dies: the
+  lease of its job runs out, and the next job of the key can start.
+- The key orders nothing. Two jobs waiting on one key run in the order the
+  queue claims them. A job that reads at its start still has to be enqueued
+  after the change it must see; a job already waiting serves later changes
+  too.
+- Like every lease, the key assumes a live worker renews it. A process frozen
+  past `SOLI_JOBS_LEASE_SECS` loses its job and its key, and the job can run
+  a second time beside it.
+- The locks are rows of a `_job_locks` collection on the same connection as
+  `_jobs`, one per key ever used.
+- Not on Cloudflare Workers: an enqueue with a `concurrency_key` raises there.
 
 ## On Cloudflare Workers (Queues)
 
