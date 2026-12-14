@@ -1,9 +1,6 @@
 # Collections, product pages and search: catalog reads, cached in Shopify
 
-class CatalogController < Controller
-  static {
-    this.layout = "application"
-  }
+class CatalogController < StoreController
 
   # GET /collections/:handle?opt=Size:Small|Color:Green&min=&max=&stock=1&sort=
   # The no-JS filter form sends opt[Size][]=Small; the live "filters" view
@@ -11,7 +8,7 @@ class CatalogController < Controller
   def collection
     @choice = CollectionFilters.choice(params)
     @filtered = CollectionFilters.load(params["handle"], @choice)
-    halt(404, I18n.translate("filters.not_found")) if @filtered.nil?
+    return @_not_found if @filtered.nil?
 
     @collection = @filtered
     @title = @filtered["title"]
@@ -24,7 +21,7 @@ class CatalogController < Controller
   # GET /products/:handle
   def product
     @product = Shopify.product(params["handle"])
-    halt(404, I18n.translate("product.not_found")) if @product.nil?
+    return @_not_found if @product.nil?
 
     @variants = Stock.variants(@product)
     @first_available = @variants.find { |variant| variant["available"] }

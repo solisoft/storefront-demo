@@ -31,7 +31,6 @@ en:
     stock_changed: "Stock just changed: {text}"
     more: "{count} more"
     pick_option: "Pick an option first."
-    not_found: "No such product"
   filters:
     form: "Filter products"
     title: "Filters"
@@ -48,7 +47,6 @@ en:
     sort_label: "Sort products"
     none: "No products match these filters."
     gone: "This collection is gone."
-    not_found: "No such collection"
     sorts:
       best: "Best selling"
       price-asc: "Price: low to high"
@@ -104,7 +102,6 @@ en:
     no_orders: "No orders yet."
     order: "Order"
     order_title: "Order {name}"
-    no_order: "No such order"
     placed: "Placed"
     payment: "Payment"
     fulfillment: "Fulfillment"
@@ -170,3 +167,10 @@ en:
     country: "Country"
     zip: "Postal code"
     phone: "Phone"
+  errors:
+    title_404: "This page is not in the shop"
+    text_404: "The product or collection may have been removed, or the address has a typo."
+    title_500: "The shop could not show this page"
+    text_500: "Shopify may not have answered in time. Try again in a moment."
+    home: "Back to the shop"
+    reference: "Reference:"

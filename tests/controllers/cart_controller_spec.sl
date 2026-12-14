@@ -92,4 +92,48 @@ describe("CartController") do
     assert_eq(res_status(response), 302)
     assert_eq(res_location(response), "https://stub.myshopify.test/cart/c/stub-cart?key=k")
   end
+
+  describe("when Shopify does not answer") do
+    test("adding goes back to the cart with a message, and starts no cart") do
+      response = post("/cart/lines", {"variant_id": "gid://shopify/ProductVariant/down"})
+      assert_eq(res_status(response), 302)
+      assert_eq(res_location(response), "/cart")
+
+      body = res_body(get("/cart"))
+      assert_contains(body, "Shopify did not answer")
+      assert_contains(body, "class=\"badge\">0</span>")
+    end
+
+    test("the cart page says so instead of an error page") do
+      with_session({"cart_id": "gid://shopify/Cart/down"})
+      response = get("/cart")
+      assert_eq(res_status(response), 200)
+      assert_eq(assigns()["shopify_down"], true)
+      assert_contains(res_body(response), "Shopify did not answer")
+      assert_not(res_body(response).contains("Your cart is empty"))
+    end
+
+    test("changing or removing a line goes back to the cart with a message") do
+      with_session({"cart_id": "gid://shopify/Cart/down"})
+      response = post(
+        "/cart/lines/update",
+        {"line_id": "gid://shopify/CartLine/down", "quantity": "2"}
+      )
+      assert_eq(res_location(response), "/cart")
+      assert_contains(res_body(get("/cart")), "Shopify did not answer")
+
+      response = post("/cart/lines/remove", {"line_id": "gid://shopify/CartLine/down"})
+      assert_eq(res_location(response), "/cart")
+      body = res_body(get("/cart"))
+      assert_not(body.contains("Removed"))
+    end
+
+    test("checkout goes back to the cart with a message") do
+      with_session({"cart_id": "gid://shopify/Cart/down"})
+      response = get("/checkout")
+      assert_eq(res_status(response), 302)
+      assert_eq(res_location(response), "/cart")
+      assert_contains(res_body(get("/cart")), "Shopify did not answer")
+    end
+  end
 end

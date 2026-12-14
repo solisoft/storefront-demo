@@ -2,7 +2,9 @@
     <h1><%= t("cart.title") %></h1>
 </section>
 
-<% if @lines.empty? %>
+<% if @shopify_down %>
+    <p class="flash flash-error"><%= t("cart.shopify_down") %></p>
+<% elsif @lines.empty? %>
     <p class="empty"><%= t("cart.empty") %> <a href="/"><%= t("cart.keep_shopping") %></a>.</p>
 <% else %>
     <div class="cart">

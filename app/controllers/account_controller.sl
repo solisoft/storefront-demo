@@ -2,9 +2,8 @@
 # sign-in (OAuth 2.0 + PKCE), the account page, an order, the profile, and
 # sign-out. Addresses are AddressesController's.
 
-class AccountController < Controller
+class AccountController < StoreController
   static {
-    this.layout = "application"
     this.before_action(:show, :order, :profile, :update_profile) = fn(req) {
       return redirect("/account/login") unless CustomerAccount.signed_in?
 
@@ -77,14 +76,14 @@ class AccountController < Controller
   # GET /account/orders/:id
   def order
     id = params["id"].to_s
-    halt(404, I18n.translate("account.no_order")) if id.match("^[0-9]+$").blank?
+    return @_not_found if id.match("^[0-9]+$").blank?
 
     try
       @order = CustomerAccount.order("gid://shopify/Order/#{id}")
     catch CustomerAccountError e
       return @_failed(e, 502)
     end
-    halt(404, I18n.translate("account.no_order")) if @order.nil?
+    return @_not_found if @order.nil?
 
     @title = I18n.translate("account.order_title").replace("{name}", @order["name"].to_s)
     @lines = @order["lineItems"]["nodes"]

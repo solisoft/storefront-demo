@@ -372,3 +372,6 @@ address { font-style: normal; line-height: 1.5; }
   .cw-panel, .cw-panel:first-child { animation: none; transition: none; }
   .swatch { transition: none; }
 }
+.error-page { max-width: 40rem; padding-top: 4rem; }
+.error-page .brand a { color: inherit; text-decoration: none; }
+.error-ref { color: var(--muted); font-size: 0.85rem; }

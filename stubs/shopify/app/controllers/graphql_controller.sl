@@ -14,6 +14,10 @@
 # answers the Cart fixture for a token the stub's Customer Account API issued
 # (app/controllers/account_controller.sl), a userError for any other.
 #
+# Outage: an operation naming an id that ends in "/down" (a cart, a line, a
+# variant) answers HTTP 503, as Shopify does when it is unavailable, so specs
+# reach the "try again" paths.
+#
 # Colourways: the Home fixture sells the Stub Cotton Hoodie in three colours;
 # the US market sells it in Jam only, so its home page has no colour family.
 
@@ -26,6 +30,8 @@ class GraphqlController < Controller
 
     name = heads.first.split(" ").last
     variables = body["variables"] ?? {}
+    return render_json({"errors": [{"message": "unavailable"}]}, 503) if @_outage?(variables)
+
     asked = (variables["handle"] ?? variables["term"]).to_s
     return render_json(@_nothing_for(name)) if asked.starts_with?("missing")
     return render_json(@_many_products) if name == "Search" && asked == "many"
@@ -55,6 +61,10 @@ class GraphqlController < Controller
   end
 
   private
+
+  def _outage?(variables)
+    json_stringify(variables).contains("/down\"")
+  end
 
   # The currency the operation's @inContext country prices in; CAD by default
   def _currency_of(query)

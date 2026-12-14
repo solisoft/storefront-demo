@@ -63,14 +63,33 @@ describe("Shopify") do
     assert_contains(message, "Field 'nope' doesn't exist; second")
   end
 
-  test("raises when Shopify answers an HTTP error") do
+  # Every failure is a ShopifyError: the pages and live views catch that one
+  # and show "Shopify is unavailable" instead of an error page
+  test("raises a ShopifyError when Shopify answers an HTTP error") do
     Shopify.api_url = base + "/down/api"
     mock_http_route("/down/api", 503, "{\"error\":\"unavailable\"}")
 
-    message = assert_raises() do
+    assert_raises("Shopify answered HTTP 503") do
       Shopify.collection("men")
     end
-    assert_contains(message, "503")
+  end
+
+  test("raises a ShopifyError when Shopify cannot be reached") do
+    # Nothing listens on port 9 (discard) of the loopback
+    Shopify.api_url = "http://127.0.0.1:9/api"
+
+    assert_raises("Shopify unreachable") do
+      Shopify.cart("gid://shopify/Cart/c1")
+    end
+  end
+
+  test("raises a ShopifyError when Shopify answers a page that is not JSON") do
+    Shopify.api_url = base + "/html/api"
+    mock_http_route("/html/api", 200, "<html>maintenance</html>")
+
+    assert_raises("not JSON") do
+      Shopify.home
+    end
   end
 
   test("adds a line to the cart it names") do

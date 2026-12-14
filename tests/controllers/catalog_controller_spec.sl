@@ -59,7 +59,11 @@ describe("CatalogController") do
   end
 
   test("an unknown product is a 404") do
-    assert_eq(res_status(get("/products/missing-thing")), 404)
+    response = get("/products/missing-thing")
+    assert_eq(res_status(response), 404)
+    # The shop's own error page (app/views/errors/404.html.slv)
+    assert_contains(res_body(response), "This page is not in the shop")
+    assert_contains(res_body(response), "Back to the shop")
   end
 
   test("GET /search lists what Shopify found") do

@@ -11,7 +11,13 @@ class CartController < Controller
   # GET /cart
   def show
     @title = I18n.translate("cart.title")
-    @cart = CartStore.current
+    @shopify_down = false
+    @cart = try
+      CartStore.current
+    catch ShopifyError e
+      @shopify_down = true
+      nil
+    end
     @lines = @cart.nil? ? [] : @cart["lines"]["nodes"]
   end
 
@@ -20,7 +26,11 @@ class CartController < Controller
     variant_id = params["variant_id"].to_s
     return @_back_with_error(I18n.translate("cart.pick_variant")) if variant_id.blank?
 
-    CartStore.add(variant_id, CartStore.quantity(params["quantity"], 1))
+    quantity = CartStore.quantity(params["quantity"], 1)
+    unless @_shopify_answered?(fn() { CartStore.add(variant_id, quantity) })
+      return @_back_with_error(I18n.translate("cart.shopify_down"))
+    end
+
     Session.flash("notice", I18n.translate("cart.added"))
     redirect("/cart")
   end
@@ -29,7 +39,12 @@ class CartController < Controller
   def update
     return redirect("/cart") if Session.get("cart_id").nil?
 
-    CartStore.set_quantity(params["line_id"].to_s, CartStore.quantity(params["quantity"], 0))
+    line_id = params["line_id"].to_s
+    quantity = CartStore.quantity(params["quantity"], 0)
+    unless @_shopify_answered?(fn() { CartStore.set_quantity(line_id, quantity) })
+      return @_back_with_error(I18n.translate("cart.shopify_down"))
+    end
+
     redirect("/cart")
   end
 
@@ -37,7 +52,11 @@ class CartController < Controller
   def remove
     return redirect("/cart") if Session.get("cart_id").nil?
 
-    CartStore.set_quantity(params["line_id"].to_s, 0)
+    line_id = params["line_id"].to_s
+    unless @_shopify_answered?(fn() { CartStore.set_quantity(line_id, 0) })
+      return @_back_with_error(I18n.translate("cart.shopify_down"))
+    end
+
     Session.flash("notice", I18n.translate("cart.removed"))
     redirect("/cart")
   end
@@ -45,7 +64,14 @@ class CartController < Controller
   # GET /checkout
   def checkout
     cart_id = Session.get("cart_id")
-    cart = cart_id.nil? ? nil : Shopify.cart(cart_id)
+    cart = nil
+    # A statement `try`: a `return` in the `catch` of `x = try …` would only
+    # leave the try
+    try
+      cart = Shopify.cart(cart_id) unless cart_id.nil?
+    catch ShopifyError e
+      return @_back_with_error(I18n.translate("cart.shopify_down"))
+    end
     return @_back_with_error(I18n.translate("cart.empty")) if cart.nil? || cart["totalQuantity"] == 0
 
     if Shopify.mock?
@@ -59,6 +85,16 @@ class CartController < Controller
   end
 
   private
+
+  # Runs a cart change; false when Shopify did not answer (the cart is as it was)
+  def _shopify_answered?(change)
+    try
+      change()
+      true
+    catch ShopifyError e
+      false
+    end
+  end
 
   def _back_with_error(message)
     Session.flash("error", message)

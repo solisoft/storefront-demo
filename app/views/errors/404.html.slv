@@ -1,0 +1,21 @@
+<%# Rendered without the layout (an error page must not fail like the page it
+    replaces), so it links the stylesheet itself. A 404 for a path no route
+    matches has no request: no helper here may read one. %>
+<!DOCTYPE html>
+<html lang="<%= I18n.locale() %>">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title><%= t("errors.title_404") %> · <%= t("site.name") %></title>
+    <link rel="stylesheet" href="/css/store.css">
+</head>
+<body>
+    <main class="wrap error-page">
+        <p class="brand"><a href="/"><%= t("site.name") %></a></p>
+        <h1><%= t("errors.title_404") %></h1>
+        <p class="empty"><%= t("errors.text_404") %></p>
+        <p><a class="button" href="/"><%= t("errors.home") %></a></p>
+        <% if request_id.present? %><p class="error-ref"><%= t("errors.reference") %> <code><%= request_id %></code></p><% end %>
+    </main>
+</body>
+</html>

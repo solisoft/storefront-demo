@@ -177,38 +177,33 @@ class Shopify
 
   # The cart's country, when the shopper picks another: Shopify reprices it
   static def cart_relocate(cart_id, country)
-    this.cart_mutation(
-      "cartBuyerIdentityUpdate",
-      """
-      mutation Relocate($cartId: ID!, $buyer: CartBuyerIdentityInput!) {
-        cartBuyerIdentityUpdate(cartId: $cartId, buyerIdentity: $buyer) {
-          cart { ...CartFields } userErrors { message }
-        }
-      }
-    """
-      + this.cart_fragment,
-      {"cartId": cart_id, "buyer": this.buyer_identity(country)}
-    )
+    this.cart_buyer_update("Relocate", cart_id, this.buyer_identity(country))
   end
 
   # Ties the cart to the signed-in customer: Shopify's checkout then knows
   # them (email, addresses). The Customer Account API access token is what
   # the Storefront API takes as `customerAccessToken` (as Hydrogen does).
   static def cart_identify(cart_id, customer_access_token)
+    this.cart_buyer_update("Identify", cart_id, {
+      "customerAccessToken": customer_access_token,
+      "countryCode": Market.country
+    })
+  end
+
+  # One buyer identity update. `operation` names it (Relocate, Identify):
+  # the test stub answers each its own way.
+  static def cart_buyer_update(operation, cart_id, buyer)
     this.cart_mutation(
       "cartBuyerIdentityUpdate",
-      """
-      mutation Identify($cartId: ID!, $buyer: CartBuyerIdentityInput!) {
+      "mutation " + operation
+      + """($cartId: ID!, $buyer: CartBuyerIdentityInput!) {
         cartBuyerIdentityUpdate(cartId: $cartId, buyerIdentity: $buyer) {
           cart { ...CartFields } userErrors { message }
         }
       }
     """
       + this.cart_fragment,
-      {"cartId": cart_id, "buyer": {
-        "customerAccessToken": customer_access_token,
-        "countryCode": Market.country
-      }}
+      {"cartId": cart_id, "buyer": buyer}
     )
   end
 
@@ -321,19 +316,9 @@ class Shopify
       return hit unless hit.nil?
     end
 
-    headers = {"Accept": "application/json"}
-    token = getenv("SHOPIFY_STOREFRONT_TOKEN")
-    headers["X-Shopify-Storefront-Access-Token"] = token unless token.blank?
-
-    reply = HTTP.post_json(this.endpoint, {
-      "query": gql,
-      "variables": variables
-    }, {"headers": headers, "timeout": 10})
-    unless reply["errors"].nil?
-      throw ShopifyError.new(reply["errors"].map(&{ |err|
-        err["message"]
-      }).join("; "))
-    end
+    reply = this.post({"query": gql, "variables": variables})
+    errors = reply["errors"] ?? []
+    throw ShopifyError.new(this.messages(errors)) if errors.any?
 
     data = reply["data"]
     Cache.set(key, data, ttl) rescue nil if ttl > 0
@@ -351,14 +336,40 @@ class Shopify
     gql.substring(0, at) + Market.directive + " " + gql.substring(at, gql.length)
   end
 
+  # The GraphQL answer to one POST. Every way Shopify can fail to answer (an
+  # HTTP error, a timeout, a refused connection, a body that is not JSON) is a
+  # ShopifyError, the one failure callers turn into "Shopify is unavailable".
+  static def post(body)
+    headers = {"Accept": "application/json", "Content-Type": "application/json"}
+    token = getenv("SHOPIFY_STOREFRONT_TOKEN")
+    headers["X-Shopify-Storefront-Access-Token"] = token unless token.blank?
+    let response = nil
+    try
+      response = HTTP.request("POST", this.endpoint, {
+        "headers": headers,
+        "timeout": 10
+      }, json_stringify(body))
+    catch e
+      throw ShopifyError.new("Shopify unreachable: #{e}")
+    end
+    status = response["status"]
+    throw ShopifyError.new("Shopify answered HTTP #{status}") unless status >= 200 && status < 300
+
+    reply = json_parse(response["body"]) rescue nil
+    throw ShopifyError.new("Shopify answered a body that is not JSON") unless reply.is_a?("hash")
+
+    reply
+  end
+
+  # GraphQL errors and userErrors, as one message
+  static def messages(errors)
+    errors.map { |err| err["message"] }.join("; ")
+  end
+
   static def cart_mutation(name, gql, variables)
     payload = this.query(gql, variables)[name]
     errors = payload["userErrors"] ?? []
-    if errors.any?
-      throw ShopifyError.new(errors.map(&{ |err|
-        err["message"]
-      }).join("; "))
-    end
+    throw ShopifyError.new(this.messages(errors)) if errors.any?
 
     payload["cart"]
   end

@@ -31,7 +31,6 @@ fr:
     stock_changed: "Le stock vient de changer : {text}"
     more: "{count} de plus"
     pick_option: "Choisissez d’abord une option."
-    not_found: "Produit introuvable"
   filters:
     form: "Filtrer les produits"
     title: "Filtres"
@@ -48,7 +47,6 @@ fr:
     sort_label: "Trier les produits"
     none: "Aucun produit ne correspond à ces filtres."
     gone: "Cette collection n’existe plus."
-    not_found: "Collection introuvable"
     sorts:
       best: "Meilleures ventes"
       price-asc: "Prix croissant"
@@ -104,7 +102,6 @@ fr:
     no_orders: "Aucune commande pour l’instant."
     order: "Commande"
     order_title: "Commande {name}"
-    no_order: "Commande introuvable"
     placed: "Passée le"
     payment: "Paiement"
     fulfillment: "Expédition"
@@ -170,3 +167,10 @@ fr:
     country: "Pays"
     zip: "Code postal"
     phone: "Téléphone"
+  errors:
+    title_404: "Cette page n’est pas dans la boutique"
+    text_404: "Le produit ou la collection a peut-être été retiré, ou l’adresse contient une faute."
+    title_500: "La boutique n’a pas pu afficher cette page"
+    text_500: "Shopify n’a peut-être pas répondu à temps. Réessayez dans un instant."
+    home: "Retour à la boutique"
+    reference: "Référence :"
