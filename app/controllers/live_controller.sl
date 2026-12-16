@@ -75,14 +75,22 @@ end
 # The product the mount URL names, when the mount joined that product's room.
 # The room is shared by every visitor of the product in one market: only the
 # room of the handle and the market asked for may be mounted with it, and only
-# by a shopper in that market, or one visitor re-points it for all.
+# by a shopper of that market's country, or one visitor re-points it for all.
+# The language is the page's, not the socket's: a page in French by the
+# browser's Accept-Language may have a socket whose session says English.
 def _stock_mount(state, params)
   handle = params["handle"].to_s
   market = params["market"].to_s
-  return state if handle.blank? || market != Market.key
+  parts = market.split("-")
+  return state if handle.blank? || parts.length != 2
+
+  locale = parts[1]
+  return state if parts[0] != Market.country || !Market.LOCALES.has_key(locale)
   return state if params["room"] != Stock.room(handle, market)
   return state if state["handle"] == handle
 
+  # The product's texts in the room's language (Market.language follows it)
+  I18n.set_locale(locale)
   product = Shopify.product(handle)
   return state if product.nil?
 
@@ -92,7 +100,7 @@ def _stock_mount(state, params)
     "live_levels": Stock.live_levels,
     "stock_note": nil,
     "market": market,
-    "locale": Market.locale
+    "locale": locale
   }
 end
 

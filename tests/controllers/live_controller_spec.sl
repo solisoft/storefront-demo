@@ -55,6 +55,32 @@ describe("live stock view") do
     })["handle"])
   end
 
+  # The page took French from Accept-Language; the socket's session has no
+  # language and resolves English. The room is still the page's.
+  test("a page in the browser's language mounts its room, whatever the socket's language") do
+    state = connect_with({
+      "handle": "stub-slides",
+      "market": "CA-fr",
+      "room": "product-stub-slides-CA-fr"
+    })
+    assert_eq(state["handle"], "stub-slides")
+    assert_eq(state["market"], "CA-fr")
+    assert_eq(state["locale"], "fr")
+  end
+
+  test("a market in a language the app does not ship mounts nothing") do
+    assert_null(connect_with({
+      "handle": "stub-slides",
+      "market": "CA-de",
+      "room": "product-stub-slides-CA-de"
+    })["handle"])
+    assert_null(connect_with({
+      "handle": "stub-slides",
+      "market": "CA",
+      "room": "product-stub-slides-CA"
+    })["handle"])
+  end
+
   test("an unknown product mounts nothing") do
     assert_null(connect_with({
       "handle": "missing-thing",
