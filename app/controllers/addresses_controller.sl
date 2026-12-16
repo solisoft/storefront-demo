@@ -3,7 +3,7 @@
 # without JavaScript. The address id travels in a hidden field, whole, as
 # Shopify gives it.
 
-class AddressesController < Controller
+class AddressesController < CustomerController
   static FIELDS = {
     "first_name": "firstName",
     "last_name": "lastName",
@@ -18,7 +18,6 @@ class AddressesController < Controller
   }
 
   static {
-    this.layout = "application"
     this.before_action = fn(req) {
       return redirect("/account/login") unless CustomerAccount.signed_in?
 
@@ -120,12 +119,5 @@ class AddressesController < Controller
 
     Session.flash("error", error.message)
     redirect("/account/addresses")
-  end
-
-  def _failed(error)
-    print("[account] #{error.message}")
-    @title = I18n.translate("account.error_title")
-    @expired = !CustomerAccount.signed_in?
-    render("account/error", {}, {"status": @expired ? 401 : 502})
   end
 end

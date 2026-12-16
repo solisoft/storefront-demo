@@ -2,7 +2,7 @@
 # sign-in (OAuth 2.0 + PKCE), the account page, an order, the profile, and
 # sign-out. Addresses are AddressesController's.
 
-class AccountController < StoreController
+class AccountController < CustomerController
   static {
     this.before_action(:show, :order, :profile, :update_profile) = fn(req) {
       return redirect("/account/login") unless CustomerAccount.signed_in?
@@ -127,14 +127,5 @@ class AccountController < StoreController
   def _name_of(customer)
     first = customer["firstName"].to_s
     first.blank? ? I18n.translate("account.title") : first
-  end
-
-  # The friendly error page. A refresh that failed signed the customer out:
-  # the page then offers to sign in again.
-  def _failed(error, status)
-    print("[account] #{error.message}")
-    @title = I18n.translate("account.error_title")
-    @expired = !CustomerAccount.signed_in?
-    render("account/error", {}, {"status": @expired && status != 400 ? 401 : status})
   end
 end

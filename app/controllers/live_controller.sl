@@ -32,24 +32,34 @@ def stock(event_data)
   state
 end
 
-# The session's language, for this event and the view it renders: the
-# socket's own locale may not be the one the shopper picked
-def _speak(state)
+# A per-session view's state: every key its template reads (a live template
+# raises on a missing one), then what the view kept. In the session's
+# language, for this event and the view it renders: the socket's own locale
+# may not be the one the shopper picked.
+def _session_state(event_data, defaults)
+  state = defaults.merge(event_data["state"] ?? {})
   state["locale"] = Market.locale
   I18n.set_locale(state["locale"])
   state
 end
 
+# The close button, or Escape: a drawer or a list of suggestions closes
+def _closing?(event, params)
+  event == "close" || (event == "key" && params["key"] == "Escape")
+end
+
 # The cart button and drawer of this session
 def cart(event_data)
-  state = {
-    "open": false,
-    "count": 0,
-    "subtotal": nil,
-    "lines": [],
-    "error": nil
-  }.merge(event_data["state"] ?? {})
-  _speak(state)
+  state = _session_state(
+    event_data,
+    {
+      "open": false,
+      "count": 0,
+      "subtotal": nil,
+      "lines": [],
+      "error": nil
+    }
+  )
   params = event_data["params"]
 
   event = event_data["event"]
@@ -57,7 +67,7 @@ def cart(event_data)
     state.merge(_drawer_of(fn() { CartStore.current }))
   elsif event == "toggle"
     state.merge({"open": !state["open"], "error": nil})
-  elsif event == "close" || (event == "key" && params["key"] == "Escape")
+  elsif _closing?(event, params)
     state.merge({"open": false})
   elsif event == "quantity"
     state.merge(_change_quantity(params))
@@ -81,15 +91,13 @@ end
 def _stock_mount(state, params)
   handle = params["handle"].to_s
   market = params["market"].to_s
-  parts = market.split("-")
-  return state if handle.blank? || parts.length != 2
-
-  locale = parts[1]
-  return state if parts[0] != Market.country || !Market.LOCALES.has_key(locale)
+  parsed = Market.parse_key(market)
+  return state if handle.blank? || parsed.nil? || parsed["country"] != Market.country
   return state if params["room"] != Stock.room(handle, market)
   return state if state["handle"] == handle
 
   # The product's texts in the room's language (Market.language follows it)
+  locale = parsed["locale"]
   I18n.set_locale(locale)
   product = Shopify.product(handle)
   return state if product.nil?
@@ -126,13 +134,15 @@ end
 
 # The header's search box and its suggestions
 def search(event_data)
-  state = {
-    "q": "",
-    "open": false,
-    "results": [],
-    "error": nil
-  }.merge(event_data["state"] ?? {})
-  _speak(state)
+  state = _session_state(
+    event_data,
+    {
+      "q": "",
+      "open": false,
+      "results": [],
+      "error": nil
+    }
+  )
   params = event_data["params"]
 
   event = event_data["event"]
@@ -141,7 +151,7 @@ def search(event_data)
     state.merge({"q": params["q"].to_s, "open": false})
   elsif event == "type"
     _suggest(params["value"].to_s)
-  elsif event == "close" || (event == "key" && params["key"] == "Escape")
+  elsif _closing?(event, params)
     state.merge({"open": false})
   else
     state
@@ -151,28 +161,31 @@ end
 # The suggestions for what the box holds; closed under SearchResults.MIN_LENGTH
 def _suggest(term)
   found = SearchResults.suggest(term)
-  _speak({
+  {
     "q": term,
     "open": term.trim.length >= SearchResults.MIN_LENGTH,
     "results": found["results"],
-    "error": found["error"]
-  })
+    "error": found["error"],
+    "locale": Market.locale
+  }
 end
 
 # A collection page's filters and products
 def filters(event_data)
-  state = {
-    "handle": nil,
-    "choice": CollectionFilters.blank,
-    "facets": [],
-    "products": [],
-    "count": 0,
-    "price_floor": 0,
-    "price_ceiling": 0,
-    "error": nil,
-    "panel": false
-  }.merge(event_data["state"] ?? {})
-  _speak(state)
+  state = _session_state(
+    event_data,
+    {
+      "handle": nil,
+      "choice": CollectionFilters.blank,
+      "facets": [],
+      "products": [],
+      "count": 0,
+      "price_floor": 0,
+      "price_ceiling": 0,
+      "error": nil,
+      "panel": false
+    }
+  )
   params = event_data["params"]
   event = event_data["event"]
   return _filters_mount(state, params) if event == "connect"

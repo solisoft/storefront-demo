@@ -31,7 +31,7 @@ class WebhooksController < Controller
     live_levels = Stock.remember_live(recorded["levels"])
     # Each market's room: its own language for the note
     for market in Market.keys
-      locale = market.split("-").last
+      locale = Market.parse_key(market)["locale"]
       assigns = {"live_levels": live_levels, "stock_note": {
         "handle": handle,
         "text": Stock.describe(recorded["changes"], locale)

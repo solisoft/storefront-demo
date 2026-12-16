@@ -316,11 +316,7 @@ class Shopify
       return hit unless hit.nil?
     end
 
-    reply = this.post({"query": gql, "variables": variables})
-    errors = reply["errors"] ?? []
-    throw ShopifyError.new(this.messages(errors)) if errors.any?
-
-    data = reply["data"]
+    data = this.client.query(gql, variables)
     Cache.set(key, data, ttl) rescue nil if ttl > 0
     data
   end
@@ -336,42 +332,16 @@ class Shopify
     gql.substring(0, at) + Market.directive + " " + gql.substring(at, gql.length)
   end
 
-  # The GraphQL answer to one POST. Every way Shopify can fail to answer (an
-  # HTTP error, a timeout, a refused connection, a body that is not JSON) is a
-  # ShopifyError, the one failure callers turn into "Shopify is unavailable".
-  static def post(body)
-    headers = {"Accept": "application/json", "Content-Type": "application/json"}
+  # The Storefront API's adapter (GraphqlClient): its failures are ShopifyErrors
+  static def client
+    headers = {}
     token = getenv("SHOPIFY_STOREFRONT_TOKEN")
     headers["X-Shopify-Storefront-Access-Token"] = token unless token.blank?
-    let response = nil
-    try
-      response = HTTP.request("POST", this.endpoint, {
-        "headers": headers,
-        "timeout": 10
-      }, json_stringify(body))
-    catch e
-      throw ShopifyError.new("Shopify unreachable: #{e}")
-    end
-    status = response["status"]
-    throw ShopifyError.new("Shopify answered HTTP #{status}") unless status >= 200 && status < 300
-
-    reply = json_parse(response["body"]) rescue nil
-    throw ShopifyError.new("Shopify answered a body that is not JSON") unless reply.is_a?("hash")
-
-    reply
-  end
-
-  # GraphQL errors and userErrors, as one message
-  static def messages(errors)
-    errors.map { |err| err["message"] }.join("; ")
+    GraphqlClient.new("Shopify", this.endpoint, headers, ShopifyError)
   end
 
   static def cart_mutation(name, gql, variables)
-    payload = this.query(gql, variables)[name]
-    errors = payload["userErrors"] ?? []
-    throw ShopifyError.new(this.messages(errors)) if errors.any?
-
-    payload["cart"]
+    GraphqlClient.payload(this.query(gql, variables), name, ShopifyError)["cart"]
   end
 
   static def card_fragment

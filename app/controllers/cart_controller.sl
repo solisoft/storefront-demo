@@ -3,10 +3,7 @@
 # The cart lives in Shopify; CartStore keeps its id and item count in the
 # session. Checkout is Shopify's hosted checkout (a demo page on mock.shop).
 
-class CartController < Controller
-  static {
-    this.layout = "application"
-  }
+class CartController < StoreController
 
   # GET /cart
   def show

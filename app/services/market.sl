@@ -113,6 +113,15 @@ class Market
     "#{Market.country}-#{Market.locale}"
   end
 
+  # A key's country and language ({"country": "CA", "locale": "fr"} for
+  # "CA-fr"); nil for a key that is not a country and a language the app ships
+  static def parse_key(key)
+    parts = key.to_s.split("-")
+    return nil unless parts.length == 2 && Market.code?(parts[0]) && Market.LOCALES.has_key(parts[1])
+
+    {"country": parts[0], "locale": parts[1]}
+  end
+
   # Every market's key: the rooms a stock change updates
   static def keys
     codes = Market.countries.map { |country| country["code"] }

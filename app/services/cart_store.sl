@@ -27,29 +27,24 @@ class CartStore
   end
 
   # Moves the session's cart to the market's country (Shopify reprices it in
-  # that country's currency). Nil without a cart; a cart Shopify refuses to
-  # move stays as it was.
+  # that country's currency)
   static def relocate
-    cart_id = Session.get("cart_id")
-    return nil if cart_id.nil?
-
-    try
-      cart = Shopify.cart_relocate(cart_id, Market.country)
-      this.remember(cart)
-      cart
-    catch ShopifyError e
-      nil
-    end
+    this.change_or_keep(fn(cart_id) { Shopify.cart_relocate(cart_id, Market.country) })
   end
 
-  # Hands the session's cart to the customer who just signed in. Nil without
-  # a cart; a cart Shopify refuses to tie to them stays as it was.
+  # Hands the session's cart to the customer who just signed in
   static def identify(customer_access_token)
+    this.change_or_keep(fn(cart_id) { Shopify.cart_identify(cart_id, customer_access_token) })
+  end
+
+  # The session's cart after `change` (a cart id → the changed cart). Nil
+  # without a cart; a change Shopify refuses leaves the cart as it was (nil).
+  static def change_or_keep(change)
     cart_id = Session.get("cart_id")
     return nil if cart_id.nil?
 
     try
-      cart = Shopify.cart_identify(cart_id, customer_access_token)
+      cart = change(cart_id)
       this.remember(cart)
       cart
     catch ShopifyError e

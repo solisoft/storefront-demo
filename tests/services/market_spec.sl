@@ -18,6 +18,23 @@ describe("Market") do
     reset_market()
   end
 
+  test("a market key reads as its country and its language") do
+    assert_eq(
+      Market.parse_key("CA-fr"),
+      {"country": "CA", "locale": "fr"}
+    )
+    assert_eq(
+      Market.parse_key("US-en"),
+      {"country": "US", "locale": "en"}
+    )
+  end
+
+  test("a key that is not a country and a language the app ships reads as nil") do
+    for key in ["CA-de", "CA", "ca-fr", "CA-fr-x", "", nil]
+      assert_null(Market.parse_key(key), "key #{key}")
+    end
+  end
+
   test("countries come from the shop, with a name when it answers none") do
     countries = Market.countries
     assert_eq(countries.map(&{ |country|

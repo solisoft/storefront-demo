@@ -250,35 +250,18 @@ class CustomerAccount
     token = this.access_token
     throw CustomerAccountError.new("signed out") if token.nil?
 
-    reply = nil
-    try
-      reply = HTTP.post_json(this.endpoints["graphql_api"], {
-        "query": gql,
-        "variables": variables
-      }, {"headers": {"Authorization": token, "Accept": "application/json"}, "timeout": 10})
-    catch e
-      throw CustomerAccountError.new("customer account API unreachable: #{str(e)}")
-    end
-    unless reply["errors"].nil?
-      throw CustomerAccountError.new(reply["errors"].map(&{ |err|
-        err["message"]
-      }).join("; "))
-    end
-
-    reply["data"]
+    client = GraphqlClient.new(
+      "customer account API",
+      this.endpoints["graphql_api"],
+      {"Authorization": token},
+      CustomerAccountError
+    )
+    client.query(gql, variables)
   end
 
   # A mutation's payload; its userErrors raise
   static def mutate(name, gql, variables)
-    payload = this.query(gql, variables)[name]
-    errors = payload["userErrors"] ?? []
-    if errors.any?
-      throw CustomerAccountError.new(errors.map(&{ |err|
-        err["message"]
-      }).join("; "))
-    end
-
-    payload
+    GraphqlClient.payload(this.query(gql, variables), name, CustomerAccountError)
   end
 
   static def customer

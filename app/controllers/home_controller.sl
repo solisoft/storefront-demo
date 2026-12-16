@@ -1,9 +1,6 @@
 # The shop's front page
 
-class HomeController < Controller
-  static {
-    this.layout = "application"
-  }
+class HomeController < StoreController
 
   # GET /
   def index
