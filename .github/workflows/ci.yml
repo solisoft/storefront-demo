@@ -42,8 +42,8 @@ env:
   # download is checked against its SHA-256; changing a version means changing
   # its checksum (soli publishes <asset>.sha256 with each release, SoliDB none:
   #   curl -fsSL <url> | sha256sum).
-  SOLI_VERSION: "3.7.0"
-  SOLI_SHA256: "e383ac3611dcfe58443a15871a2f93632a1ed643a3f63320c5b46b3cb01c4a8c" # soli-linux-amd64.tar.gz
+  SOLI_VERSION: "3.7.4"
+  SOLI_SHA256: "fb76c879de99075dfa431233b3f4ed3931883b8e488a3ce796cbab6b7be6cdb0" # soli-linux-amd64.tar.gz
   SOLIDB_VERSION: "2.15.0"
   SOLIDB_SHA256: "64ce9223e84ad581992a7b3ef9842accf01331799da6e5757a9dd8d07034e98b" # solidb-linux-amd64.tar.gz
   # Cache (live stock levels) and sessions live in SoliKV, as on s1

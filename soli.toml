@@ -6,7 +6,7 @@ main = "app.sl"
 # on the server. 3.3.1 is the first release whose LiveView connect carries the
 # mount URL's query (lang #1318). Keep it equal to SOLI_VERSION in
 # .github/workflows/ci.yml.
-soli_version = "=3.7.0"
+soli_version = "=3.7.4"
 
 # No [test] table here: a soli older than the one that reads it (2.44.1 on the
 # server) cannot load this manifest, so it ignores the pin above and runs the
